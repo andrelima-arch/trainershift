@@ -419,6 +419,13 @@ input:focus-visible {
   box-shadow: var(--neu-inset-shadow);
 }
 
+.lang-tile {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  width: 42px;
+}
+
 /* ==========================================================================
    CARDS NEUMÓRFICOS & GRID DO COCKPIT
    ========================================================================== */

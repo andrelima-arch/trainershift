@@ -174,7 +174,7 @@ impl GattTable {
                     CharDef {
                         uuid: CHAR_BODY_SENSOR_LOCATION,
                         props: PROP_READ,
-                        read_value: vec![2], // Wrist (Garmin Instinct 2)
+                        read_value: vec![1], // Chest (Body Sensor Location)
                     },
                 ],
             },

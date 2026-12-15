@@ -1,27 +1,30 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-const CONFIG_PATH: &str = "zwift-ant.json";
+const CONFIG_FILENAME: &str = "zwift-ant.json";
+const LOGS_DIRNAME: &str = "logs";
+
+pub const DEFAULT_MIN_GRADE_PCT: f64 = -10.0;
+pub const DEFAULT_MAX_GRADE_PCT: f64 = 16.0;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 #[derive(Default)]
 pub enum ControlMode {
-    /// Envia inclinação efetiva via ANT+ FE-C Page 0x33 (Track Resistance) - recomendado para ThinkRider X2Max
+    /// Envia inclinação efetiva via ANT+ FE-C Page 0x33 (Track Resistance) — recomendado
     #[default]
     SimulationGrade,
     /// Envia resistência percentual direta via ANT+ FE-C Page 0x30 (Basic Resistance)
     BasicResistance,
 }
 
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     /// Multiplicador único de Gear Ratio (ex: 0.75 = mais leve, 1.00 = padrão, 1.25 = mais pesado)
     #[serde(default = "default_gear_factor")]
     pub gear_factor: f64,
-    /// Modo de envio de resistência ao ThinkRider X2Max via ANT+ FE-C
+    /// Modo de envio de resistência ao rolo via ANT+ FE-C
     #[serde(default)]
     pub control_mode: ControlMode,
     /// Modo simulador para testar a ponte com o Zwift sem precisar subir na bike
@@ -48,6 +51,12 @@ pub struct AppConfig {
     /// Quando true, mantém o peso configurado manualmente mesmo que o Zwift envie outro valor
     #[serde(default)]
     pub use_custom_weight: bool,
+    /// Limite mínimo de inclinação enviado ao rolo FE-C (%, padrão -10.0)
+    #[serde(default = "default_min_grade_pct")]
+    pub min_grade_pct: f64,
+    /// Limite máximo de inclinação enviado ao rolo FE-C (%, padrão 16.0)
+    #[serde(default = "default_max_grade_pct")]
+    pub max_grade_pct: f64,
 }
 
 fn default_gear_factor() -> f64 {
@@ -70,6 +79,47 @@ fn default_true() -> bool {
     true
 }
 
+fn default_min_grade_pct() -> f64 {
+    DEFAULT_MIN_GRADE_PCT
+}
+
+fn default_max_grade_pct() -> f64 {
+    DEFAULT_MAX_GRADE_PCT
+}
+
+/// Resolve a pasta portátil de dados (`zwift-ant.json` e `logs/`):
+/// - Para executável portátil distribuído: sempre a própria pasta do `.exe` (mesmo aberto por atalho).
+/// - Em desenvolvimento dentro de `target/debug` ou `target/release`: usa a pasta atual (`.`).
+fn resolve_data_dir_for_exe(exe_path: Option<&Path>) -> PathBuf {
+    let Some(dir) = exe_path.and_then(Path::parent) else {
+        return PathBuf::from(".");
+    };
+    let in_cargo_target = dir.components().any(|c| c.as_os_str() == "target")
+        && dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| matches!(n, "debug" | "release" | "deps"));
+    if in_cargo_target {
+        PathBuf::from(".")
+    } else {
+        dir.to_path_buf()
+    }
+}
+
+/// Pasta portátil onde `zwift-ant.json` e `logs/` ficam guardados.
+pub fn app_data_dir() -> PathBuf {
+    let exe = std::env::current_exe().ok();
+    resolve_data_dir_for_exe(exe.as_deref())
+}
+
+pub fn config_path() -> PathBuf {
+    app_data_dir().join(CONFIG_FILENAME)
+}
+
+pub fn logs_dir() -> PathBuf {
+    app_data_dir().join(LOGS_DIRNAME)
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -83,24 +133,27 @@ impl Default for AppConfig {
             rider_weight_kg: default_rider_weight_kg(),
             bike_weight_kg: default_bike_weight_kg(),
             use_custom_weight: false,
+            min_grade_pct: default_min_grade_pct(),
+            max_grade_pct: default_max_grade_pct(),
         }
     }
 }
 
 impl AppConfig {
     pub fn load() -> Self {
-        let path = Path::new(CONFIG_PATH);
-        if let Ok(content) = fs::read_to_string(path)
-            && let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&content) {
-                cfg.sanitize();
-                return cfg;
-            }
+        let path = config_path();
+        if let Ok(content) = fs::read_to_string(&path)
+            && let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&content)
+        {
+            cfg.sanitize();
+            return cfg;
+        }
         Self::default()
     }
 
     pub fn save(&self) {
         if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = fs::write(CONFIG_PATH, json);
+            let _ = fs::write(config_path(), json);
         }
     }
 
@@ -120,8 +173,62 @@ impl AppConfig {
         } else {
             default_bike_weight_kg()
         };
+        self.min_grade_pct = if self.min_grade_pct.is_finite() {
+            self.min_grade_pct.clamp(-25.0, 0.0)
+        } else {
+            default_min_grade_pct()
+        };
+        self.max_grade_pct = if self.max_grade_pct.is_finite() {
+            self.max_grade_pct.clamp(2.0, 30.0)
+        } else {
+            default_max_grade_pct()
+        };
         if self.advertised_name.trim().is_empty() {
             self.advertised_name = default_trainer_name();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_clamps_grade_limits_and_recovers_non_finite() {
+        let mut cfg = AppConfig {
+            min_grade_pct: -80.0,
+            max_grade_pct: 99.0,
+            ..AppConfig::default()
+        };
+        cfg.sanitize();
+        assert_eq!(cfg.min_grade_pct, -25.0);
+        assert_eq!(cfg.max_grade_pct, 30.0);
+
+        cfg.min_grade_pct = 5.0;
+        cfg.max_grade_pct = -3.0;
+        cfg.sanitize();
+        assert_eq!(cfg.min_grade_pct, 0.0);
+        assert_eq!(cfg.max_grade_pct, 2.0);
+
+        cfg.min_grade_pct = f64::NAN;
+        cfg.max_grade_pct = f64::INFINITY;
+        cfg.sanitize();
+        assert_eq!(cfg.min_grade_pct, DEFAULT_MIN_GRADE_PCT);
+        assert_eq!(cfg.max_grade_pct, DEFAULT_MAX_GRADE_PCT);
+    }
+
+    #[test]
+    fn portable_dir_uses_exe_folder_except_cargo_target() {
+        let standalone = Path::new("C:/Apps/ZwiftANT/zwift-ant.exe");
+        assert_eq!(
+            resolve_data_dir_for_exe(Some(standalone)),
+            PathBuf::from("C:/Apps/ZwiftANT")
+        );
+
+        let dev_release = Path::new("C:/proj/zwift-ant/target/release/zwift-ant.exe");
+        assert_eq!(resolve_data_dir_for_exe(Some(dev_release)), PathBuf::from("."));
+
+        let dev_debug = Path::new("C:/proj/zwift-ant/target/debug/zwift-ant.exe");
+        assert_eq!(resolve_data_dir_for_exe(Some(dev_debug)), PathBuf::from("."));
     }
 }

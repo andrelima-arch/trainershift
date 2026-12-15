@@ -1,4 +1,4 @@
-//! Driver USB ANT+ FE-C em Rust (`rusb`) para o ThinkRider X2Max via ANT USB Stick 2 / USB-m,
+//! Driver USB ANT+ FE-C em Rust (`rusb` / `libusb0`) para Smart Trainers via ANT USB Stick 2 / USB-m,
 //! além de um Modo Simulador integrado para testes sem pedalar.
 //!
 //! Suporta:
@@ -64,7 +64,7 @@ const FEC_DEVICE_TYPE: u8 = 17; // 0x11 = Fitness Equipment
 const FEC_CHANNEL_PERIOD: u16 = 8192; // 4 Hz
 const FEC_RF_FREQ: u8 = 57; // 2457 MHz
 
-const HRM_DEVICE_TYPE: u8 = 120; // 0x78 = Heart Rate Monitor (Garmin Instinct 2, cintas ANT+)
+const HRM_DEVICE_TYPE: u8 = 120; // 0x78 = Heart Rate Monitor (cintas e relógios ANT+)
 const HRM_CHANNEL_PERIOD: u16 = 8070; // ~4.06 Hz padrão ANT+ HRM
 const HRM_RF_FREQ: u8 = 57; // 2457 MHz
 
@@ -94,7 +94,7 @@ pub enum AntEvent {
     },
 }
 
-/// Comando de resistência enviado pelo orquestrador para o ThinkRider X2Max.
+/// Comando de resistência enviado pelo orquestrador para o rolo ANT+ FE-C.
 #[derive(Debug, Clone, Copy)]
 pub struct TrainerResistanceCommand {
     pub mode: ControlMode,
@@ -1258,11 +1258,11 @@ fn run_ant_session(
 
     let rc_open = require_ant_cmd(transport, &mut parser, "abrir canal FE-C", MSG_OPEN_CHANNEL, &[CH_FEC])?;
     info!(
-        "Canal 0 ANT+ FE-C aberto (acks: net={} ext={} assign={} id={} per={} rf={} open={}) — procurando ThinkRider X2Max...",
+        "Canal 0 ANT+ FE-C aberto (acks: net={} ext={} assign={} id={} per={} rf={} open={}) — procurando Smart Trainer ANT+ FE-C...",
         rc_net, rc_ext, rc_assign, rc_id, rc_per, rc_rf, rc_open
     );
 
-    // 5. Configura Canal 1 como Slave RX para Monitor Cardíaco ANT+ HRM (Device Type 120, ex: Garmin Instinct 2)
+    // 5. Configura Canal 1 como Slave RX para Monitor Cardíaco ANT+ HRM (Device Type 120)
     // Usa High-Priority curto (5s) + Low-Priority infinito (0xFF) para nunca interferir no Canal 0 do rolo!
     // Falha no HRM não encerra a sessão: o rolo continua funcionando sem a cinta.
     let mut hrm_configured = configure_hrm_channel(transport, &mut parser, preferred_hrm_device_id)?;
@@ -1910,8 +1910,8 @@ mod edge_case_tests {
     #[test]
     fn extended_device_id_cases() {
         let mut payload = vec![0x00; 9];
-        payload.extend_from_slice(&[0x80, 0xC4, 0x6A, 17, 0x05]);
-        assert_eq!(extended_device_id(&payload), Some(27332));
+        payload.extend_from_slice(&[0x80, 0x39, 0x30, 17, 0x05]);
+        assert_eq!(extended_device_id(&payload), Some(12345));
 
         let mut no_flag = payload.clone();
         no_flag[9] = 0x00;

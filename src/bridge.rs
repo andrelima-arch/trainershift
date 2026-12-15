@@ -1,7 +1,7 @@
 //! Orquestrador central do ZwiftANT.
 //!
 //! Mantém o estado unificado em tempo real entre:
-//! - Rolo Smart Trainer ANT+ FE-C (ThinkRider X2Max ou Simulador)
+//! - Rolo Smart Trainer ANT+ FE-C (ou Simulador)
 //! - Ponte automática Direct Connect / Marcha Virtual para o Zwift local
 //! - Motor de Física de Marcha Virtual (com um único multiplicador `gear_factor`)
 //! - Controle BLE opcional (Zwift Play / Zwift Click)
@@ -456,6 +456,8 @@ impl InternalState {
             cadence_rpm: self.cadence_rpm as f64,
             smoothed_cadence_rpm: self.smoothed_cadence_rpm,
             control_mode: self.config.control_mode,
+            min_trainer_grade_pct: self.config.min_grade_pct,
+            max_trainer_grade_pct: self.config.max_grade_pct,
         });
 
         let basic_pct = self

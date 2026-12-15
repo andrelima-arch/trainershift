@@ -1,7 +1,7 @@
 //! Motor de física da Marcha Virtual.
 //!
 //! Traduz (Inclinação da pista + GearRatio × Fator do usuário + Peso + Vento/Cwa + Crr)
-//! em inclinação/resistência equivalente para o ThinkRider X2Max via ANT+ FE-C.
+//! em inclinação/resistência equivalente para o rolo Smart Trainer via ANT+ FE-C.
 //!
 //! Modelo físico exato de equivalência de potência:
 //! - Em uma marcha física fixa de referência `R_phys = NEUTRAL_PHYSICAL_RATIO / gear_factor`
@@ -33,9 +33,9 @@ pub const NEUTRAL_PHYSICAL_RATIO: f64 = 2.22;
 const GRAVITY: f64 = 9.80665;
 const WHEEL_CIRCUMFERENCE_M: f64 = 2.105; // 700x25c padrão
 
-// Limites seguros de inclinação para o ThinkRider X2Max
-const MIN_TRAINER_GRADE_PCT: f64 = -10.0;
-const MAX_TRAINER_GRADE_PCT: f64 = 16.0;
+// Limites padrão de inclinação para o rolo FE-C (configuráveis via `zwift-ant.json`)
+pub const DEFAULT_MIN_TRAINER_GRADE_PCT: f64 = -10.0;
+pub const DEFAULT_MAX_TRAINER_GRADE_PCT: f64 = 16.0;
 const SOFT_LIMIT_KNEE_PCT: f64 = 2.0;
 
 #[derive(Debug, Clone)]
@@ -63,6 +63,10 @@ pub struct PhysicsInput {
     pub smoothed_cadence_rpm: f64,
     /// Modo de controle enviado ao rolo ANT+ FE-C
     pub control_mode: ControlMode,
+    /// Limite mínimo de inclinação enviado ao rolo (%)
+    pub min_trainer_grade_pct: f64,
+    /// Limite máximo de inclinação enviado ao rolo (%)
+    pub max_trainer_grade_pct: f64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -73,7 +77,7 @@ pub struct PhysicsOutput {
     pub virtual_gear: u8,
     /// Ajuste puro de inclinação gerado pela marcha virtual (`target_grade - zwift_grade`)
     pub gear_grade_offset_pct: f64,
-    /// Inclinação efetiva final enviada ao ThinkRider X2Max (Page 0x33) em %
+    /// Inclinação efetiva final enviada ao rolo FE-C (Page 0x33) em %
     pub target_grade_pct: f64,
     /// Resistência básica equivalente (Page 0x30) em % (0..100)
     pub target_basic_resistance_pct: f64,
@@ -134,7 +138,7 @@ fn finite_or(val: f64, fallback: f64) -> f64 {
     if val.is_finite() { val } else { fallback }
 }
 
-/// Calcula a inclinação / resistência equivalente para o rolo ThinkRider X2Max.
+/// Calcula a inclinação / resistência equivalente para o rolo Smart Trainer ANT+ FE-C.
 pub fn compute_trainer_target(input: &PhysicsInput) -> PhysicsOutput {
     let rider_kg = finite_or(input.rider_weight_kg, 75.0);
     let bike_kg = finite_or(input.bike_weight_kg, 9.0);
@@ -208,18 +212,17 @@ pub fn compute_trainer_target(input: &PhysicsInput) -> PhysicsOutput {
         }
     }
 
-    let target_grade_pct = soft_clamp(
-        raw_target_grade,
-        MIN_TRAINER_GRADE_PCT,
-        MAX_TRAINER_GRADE_PCT,
-        SOFT_LIMIT_KNEE_PCT,
-    );
+    let min_grade = finite_or(input.min_trainer_grade_pct, DEFAULT_MIN_TRAINER_GRADE_PCT)
+        .clamp(-25.0, 0.0);
+    let max_grade = finite_or(input.max_trainer_grade_pct, DEFAULT_MAX_TRAINER_GRADE_PCT)
+        .clamp(2.0, 30.0);
+    let knee = SOFT_LIMIT_KNEE_PCT.min((max_grade - min_grade) * 0.25);
+
+    let target_grade_pct = soft_clamp(raw_target_grade, min_grade, max_grade, knee);
     let gear_grade_offset_pct = target_grade_pct - zwift_grade;
 
     // Mapeamento para Basic Resistance (0%..100%)
-    let basic_pct = (((target_grade_pct - MIN_TRAINER_GRADE_PCT)
-        / (MAX_TRAINER_GRADE_PCT - MIN_TRAINER_GRADE_PCT))
-        * 100.0)
+    let basic_pct = (((target_grade_pct - min_grade) / (max_grade - min_grade)) * 100.0)
         .clamp(0.0, 100.0);
 
     // Velocidade virtual realista baseada na relação virtual da marcha atual
@@ -258,6 +261,8 @@ mod tests {
             cadence_rpm: 85.0,
             smoothed_cadence_rpm: 85.0,
             control_mode: ControlMode::SimulationGrade,
+            min_trainer_grade_pct: DEFAULT_MIN_TRAINER_GRADE_PCT,
+            max_trainer_grade_pct: DEFAULT_MAX_TRAINER_GRADE_PCT,
         }
     }
 
@@ -447,6 +452,8 @@ mod tests {
             cadence_rpm: f64::NAN,
             smoothed_cadence_rpm: f64::INFINITY,
             control_mode: ControlMode::SimulationGrade,
+            min_trainer_grade_pct: f64::NAN,
+            max_trainer_grade_pct: f64::INFINITY,
         };
         let out = compute_trainer_target(&inp);
         assert!(out.target_grade_pct.is_finite());
@@ -472,5 +479,23 @@ mod tests {
         for g in MIN_GEAR..=MAX_GEAR {
             assert_eq!(gear_index_from_ratio(ratio_from_gear_index(g)), g);
         }
+    }
+
+    #[test]
+    fn custom_grade_limits_are_respected() {
+        // Rolo com teto de +6%
+        let mut low_cap = base_input();
+        low_cap.zwift_grade_pct = 12.0;
+        low_cap.max_trainer_grade_pct = 6.0;
+        let out_low = compute_trainer_target(&low_cap);
+        assert!(out_low.target_grade_pct <= 6.0 + 1e-6 && out_low.target_grade_pct > 5.0);
+
+        // Rolo com teto de +24%
+        let mut high_cap = base_input();
+        high_cap.zwift_grade_pct = 18.0;
+        high_cap.zwift_gear_ratio = 3.03;
+        high_cap.max_trainer_grade_pct = 24.0;
+        let out_high = compute_trainer_target(&high_cap);
+        assert!(out_high.target_grade_pct > 16.0 && out_high.target_grade_pct <= 24.0);
     }
 }

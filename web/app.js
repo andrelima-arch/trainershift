@@ -1,5 +1,231 @@
 const el = (id) => document.getElementById(id);
 
+const I18N = {
+  pt: {
+    pageTitle: "ZwiftANT — Marcha Virtual",
+    brandSubtitle: "ANT+ FE-C · Marcha Virtual",
+    tabCockpitTitle: "Cockpit (Tecla 1)",
+    tabLogsTitle: "Logs em tempo real (Tecla 2)",
+    initializing: "Inicializando...",
+    recordBtnTitle: "Gravar log de treino em JSONL (Tecla L)",
+    recordWorkout: "Gravar Treino",
+    langBtnTitle: "Alternar idioma (PT / EN)",
+    themeBtnTitle: "Alternar tema claro / escuro",
+    eyebrowDrivetrain: "Transmissão Virtual",
+    titleVirtualGear: "Marcha Virtual",
+    shiftDownTitle: "Descer marcha (← ou [)",
+    shiftUpTitle: "Subir marcha (→ ou ])",
+    of24: "de 24",
+    lblFactor: "Fator",
+    lblRatio: "Relação",
+    gearEasy: "1 · Leve",
+    keyboardArrows: "Teclado: <kbd>←</kbd> <kbd>→</kbd>",
+    gearHard: "24 · Pesada",
+    eyebrowCalibration: "Calibragem Global",
+    titleGearFactor: "Fator de Gear Ratio",
+    scaleLighter: "0.25× Mais leve",
+    keysUpDown: "Teclas <kbd>↑</kbd> <kbd>↓</kbd>",
+    scaleHeavier: "4.00× Mais pesado",
+    customFactorPlaceholder: "Ex: 1.15",
+    btnApply: "Aplicar",
+    lblAntControl: "Controle ANT+ FE-C",
+    modeSim: "Simulação (%)",
+    modeBasic: "Básica",
+    lblWeightFec: "Peso (Rolo FE-C)",
+    weightAutoTitle: "Sincronizar peso automaticamente com o Zwift",
+    weightAuto: "Auto Zwift",
+    weightManualTitle: "Fixar peso manualmente (ignora o Zwift)",
+    weightManual: "Manual",
+    riderWeightTitle: "Peso do ciclista em kg (30 a 250)",
+    lblRider: "Ciclista",
+    bikeWeightTitle: "Peso da bicicleta em kg (2 a 50)",
+    lblBike: "Bike",
+    btnSave: "Salvar",
+    btnSaved: "Salvo!",
+    eyebrowRealtime: "Tempo Real · 60s",
+    titleTelemetry: "Telemetria & Resistência",
+    metricPower: "Potência",
+    metricCadence: "Cadência",
+    metricHr: "Cardíaco",
+    metricSpeed: "Velocidade",
+    chartEmptyHint: "Pedale ou ative o Simulador para ver a curva de potência",
+    lblZwiftGrade: "Pista Zwift",
+    lblGearOffset: "Ajuste Marcha",
+    lblTrainerTarget: "Alvo Rolo",
+    eyebrowHardware: "Conexões & Hardware",
+    titleDevices: "Dispositivos",
+    simSwitchTitle: "Gera dados virtuais para testar sem pedalar",
+    lblSimulator: "Simulador",
+    btnRescan: "Rebuscar",
+    devTrainer: "Smart Trainer FE-C",
+    devHrm: "Freq. Cardíaca (ANT+ HRM)",
+    devZwift: "Zwift (Wi-Fi / Rede)",
+    devBle: "Zwift Play / Click (BLE opcional)",
+    rowBleTitle:
+      "No Zwift, pareie o Zwift Play diretamente no jogo (Controls) para manter direção, freio e menus. Conectar via BLE aqui ocupa a única conexão Bluetooth do controle e serve apenas para outros apps sem suporte nativo.",
+    eyebrowLiveDiag: "Diagnóstico ao Vivo",
+    titleLogs: "Logs do Sistema & Eventos",
+    filterAll: "Todos",
+    filterWarn: "Avisos / Erros",
+    filterLogsPlaceholder: "Filtrar logs...",
+    btnCopy: "Copiar",
+    btnCopied: "Copiado!",
+    badgeVsActive: "Marcha Virtual Ativa",
+    badgeBothOk: "Zwift + Rolo Conectados",
+    badgeTrainerOk: "Rolo OK · Aguardando Zwift",
+    badgeAntOk: "ANT+ OK · Pedale p/ acordar rolo",
+    badgeWaitingAnt: "Aguardando ANT+ USB",
+    recErrBtn: (pts) => `REC ERRO · ${pts} pts`,
+    recErrStrip: (err) => `Erro na gravação: ${err} — pare e inicie de novo`,
+    recStripActive: (path) => `Gravando: ${path}`,
+    recStripLast: (path) => `Último log salvo: ${path}`,
+    recStripReady: 'Pronto para gravar treino (atalho <kbd>L</kbd>)',
+    gearTitle: (g) => `Marcha ${g} / 24`,
+    gearAria: (g) => `Ir para marcha ${g}`,
+    peakWatts: (w) => `Pico ${w} W`,
+    offsetRelief: "alívio",
+    offsetLoad: "carga",
+    offsetNeutral: "neutro",
+    antNotDetected: "Dongle ANT+ não detectado",
+    trainerSimActive: "Simulador Virtual ativo (ID #2026)",
+    trainerConnected: (id) => `Smart Trainer FE-C (ID #${id})`,
+    trainerWaiting: "Aguardando sinal do Smart Trainer ANT+ FE-C...",
+    hrmOff: "Desativado (clique para reativar canal ANT+)",
+    hrmEnable: "Ativar",
+    hrmDisable: "Desativar",
+    hrmSim: (suffix) => `Simulador HRM (ID #2027)${suffix}`,
+    hrmConnected: (id, suffix) => `Sensor ANT+ (ID #${id})${suffix}`,
+    hrmSearching: "Procurando sensor cardíaco ANT+ (Canal 1)...",
+    zwiftConnectedVs: (name) => `Conectado com Marcha Virtual (${name})`,
+    zwiftConnected: (name) => `Conectado como ${name}`,
+    zwiftPair: (name) => `Pareie "${name}" (Wi-Fi/Rede)`,
+    bleBlocksZwift: (name) => `Conectado (${name}) · bloqueia controle no Zwift`,
+    bleConnected: (name) => `Conectado: ${name}`,
+    bleDisconnect: "Desconectar",
+    bleScanning: "Procurando Zwift Play / Click via BLE...",
+    bleCancel: "Cancelar",
+    bleDisconnecting: "Desconectando e liberando Bluetooth...",
+    bleReleasing: "Liberando...",
+    bleConfirmWarn: "Aviso: vai tirar o controle do Zwift · clique de novo p/ confirmar",
+    bleConfirmBtn: "Confirmar BLE",
+    bleHint: "No Zwift, pareie direto no jogo · BLE só p/ outros apps",
+    bleConnect: "Conectar",
+    logsEmpty: "Nenhum registro encontrado para o filtro atual.",
+  },
+  en: {
+    pageTitle: "ZwiftANT — Virtual Shifting",
+    brandSubtitle: "ANT+ FE-C · Virtual Shifting",
+    tabCockpitTitle: "Cockpit (Key 1)",
+    tabLogsTitle: "Live logs (Key 2)",
+    initializing: "Starting...",
+    recordBtnTitle: "Record workout log to JSONL (Key L)",
+    recordWorkout: "Record Ride",
+    langBtnTitle: "Switch language (PT / EN)",
+    themeBtnTitle: "Toggle light / dark theme",
+    eyebrowDrivetrain: "Virtual Drivetrain",
+    titleVirtualGear: "Virtual Gear",
+    shiftDownTitle: "Shift down (← or [)",
+    shiftUpTitle: "Shift up (→ or ])",
+    of24: "of 24",
+    lblFactor: "Factor",
+    lblRatio: "Ratio",
+    gearEasy: "1 · Easy",
+    keyboardArrows: "Keys: <kbd>←</kbd> <kbd>→</kbd>",
+    gearHard: "24 · Hard",
+    eyebrowCalibration: "Global Calibration",
+    titleGearFactor: "Gear Ratio Factor",
+    scaleLighter: "0.25× Easier",
+    keysUpDown: "Keys <kbd>↑</kbd> <kbd>↓</kbd>",
+    scaleHeavier: "4.00× Harder",
+    customFactorPlaceholder: "e.g. 1.15",
+    btnApply: "Apply",
+    lblAntControl: "ANT+ FE-C Control",
+    modeSim: "Simulation (%)",
+    modeBasic: "Basic",
+    lblWeightFec: "Weight (FE-C Trainer)",
+    weightAutoTitle: "Sync weight automatically from Zwift",
+    weightAuto: "Auto Zwift",
+    weightManualTitle: "Lock manual weight (ignores Zwift)",
+    weightManual: "Manual",
+    riderWeightTitle: "Rider weight in kg (30 to 250)",
+    lblRider: "Rider",
+    bikeWeightTitle: "Bike weight in kg (2 to 50)",
+    lblBike: "Bike",
+    btnSave: "Save",
+    btnSaved: "Saved!",
+    eyebrowRealtime: "Real Time · 60s",
+    titleTelemetry: "Telemetry & Resistance",
+    metricPower: "Power",
+    metricCadence: "Cadence",
+    metricHr: "Heart Rate",
+    metricSpeed: "Speed",
+    chartEmptyHint: "Pedal or enable Simulator to view the power curve",
+    lblZwiftGrade: "Zwift Grade",
+    lblGearOffset: "Gear Offset",
+    lblTrainerTarget: "Trainer Target",
+    eyebrowHardware: "Connections & Hardware",
+    titleDevices: "Devices",
+    simSwitchTitle: "Generate virtual telemetry to test without pedaling",
+    lblSimulator: "Simulator",
+    btnRescan: "Rescan",
+    devTrainer: "Smart Trainer FE-C",
+    devHrm: "Heart Rate (ANT+ HRM)",
+    devZwift: "Zwift (Wi-Fi / Network)",
+    devBle: "Zwift Play / Click (optional BLE)",
+    rowBleTitle:
+      "In Zwift, pair Zwift Play directly in the game (Controls) to keep steering, braking, and menus. Connecting via BLE here holds the controller's only Bluetooth link and is meant for other apps without native support.",
+    eyebrowLiveDiag: "Live Diagnostics",
+    titleLogs: "System Logs & Events",
+    filterAll: "All",
+    filterWarn: "Warnings / Errors",
+    filterLogsPlaceholder: "Filter logs...",
+    btnCopy: "Copy",
+    btnCopied: "Copied!",
+    badgeVsActive: "Virtual Shifting Active",
+    badgeBothOk: "Zwift + Trainer Connected",
+    badgeTrainerOk: "Trainer OK · Waiting for Zwift",
+    badgeAntOk: "ANT+ OK · Pedal to wake trainer",
+    badgeWaitingAnt: "Waiting for ANT+ USB",
+    recErrBtn: (pts) => `REC ERR · ${pts} pts`,
+    recErrStrip: (err) => `Recording error: ${err} — stop and start again`,
+    recStripActive: (path) => `Recording: ${path}`,
+    recStripLast: (path) => `Last saved log: ${path}`,
+    recStripReady: 'Ready to record workout (shortcut <kbd>L</kbd>)',
+    gearTitle: (g) => `Gear ${g} / 24`,
+    gearAria: (g) => `Set gear ${g}`,
+    peakWatts: (w) => `Peak ${w} W`,
+    offsetRelief: "easier",
+    offsetLoad: "harder",
+    offsetNeutral: "neutral",
+    antNotDetected: "ANT+ dongle not detected",
+    trainerSimActive: "Virtual Simulator active (ID #2026)",
+    trainerConnected: (id) => `Smart Trainer FE-C (ID #${id})`,
+    trainerWaiting: "Waiting for ANT+ FE-C Smart Trainer...",
+    hrmOff: "Disabled (click to re-enable ANT+ channel)",
+    hrmEnable: "Enable",
+    hrmDisable: "Disable",
+    hrmSim: (suffix) => `HRM Simulator (ID #2027)${suffix}`,
+    hrmConnected: (id, suffix) => `ANT+ Sensor (ID #${id})${suffix}`,
+    hrmSearching: "Searching for ANT+ Heart Rate sensor (Ch 1)...",
+    zwiftConnectedVs: (name) => `Connected with Virtual Shifting (${name})`,
+    zwiftConnected: (name) => `Connected as ${name}`,
+    zwiftPair: (name) => `Pair "${name}" (Wi-Fi/Network)`,
+    bleBlocksZwift: (name) => `Connected (${name}) · blocks controller in Zwift`,
+    bleConnected: (name) => `Connected: ${name}`,
+    bleDisconnect: "Disconnect",
+    bleScanning: "Scanning for Zwift Play / Click via BLE...",
+    bleCancel: "Cancel",
+    bleDisconnecting: "Disconnecting and releasing Bluetooth...",
+    bleReleasing: "Releasing...",
+    bleConfirmWarn: "Warning: takes controller away from Zwift · click again to confirm",
+    bleConfirmBtn: "Confirm BLE",
+    bleHint: "In Zwift, pair in-game · BLE only for other apps",
+    bleConnect: "Connect",
+    logsEmpty: "No log entries match the current filter.",
+  },
+};
+
+let currentLang = "pt";
 let latestState = null;
 let systemLogs = [];
 let activeTab = "cockpit";
@@ -8,6 +234,62 @@ let logQuery = "";
 let weightDirty = false;
 let bleConfirmArmed = false;
 let bleConfirmTimer = null;
+
+function t(key, ...args) {
+  const dict = I18N[currentLang] || I18N.pt;
+  const val = dict[key];
+  return typeof val === "function" ? val(...args) : val;
+}
+
+function initLang() {
+  const saved = localStorage.getItem("zwiftant-lang");
+  if (saved === "pt" || saved === "en") {
+    applyLang(saved);
+  } else {
+    const browserLang = (navigator.language || "").toLowerCase();
+    applyLang(browserLang.startsWith("pt") ? "pt" : "en");
+  }
+}
+
+function applyLang(lang) {
+  currentLang = lang === "en" ? "en" : "pt";
+  localStorage.setItem("zwiftant-lang", currentLang);
+  document.documentElement.lang = currentLang === "en" ? "en" : "pt-BR";
+  document.title = t("pageTitle");
+
+  const langBtn = el("btnLang");
+  if (langBtn) {
+    langBtn.textContent = currentLang.toUpperCase();
+  }
+
+  document.querySelectorAll("[data-i18n]").forEach((node) => {
+    const val = t(node.dataset.i18n);
+    if (val !== undefined) node.textContent = val;
+  });
+  document.querySelectorAll("[data-i18n-html]").forEach((node) => {
+    const val = t(node.dataset.i18nHtml);
+    if (val !== undefined) node.innerHTML = val;
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach((node) => {
+    const val = t(node.dataset.i18nTitle);
+    if (val !== undefined) node.title = val;
+  });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((node) => {
+    const val = t(node.dataset.i18nPlaceholder);
+    if (val !== undefined) node.placeholder = val;
+  });
+
+  document.querySelectorAll(".cassette-stop").forEach((btn) => {
+    const g = Number(btn.dataset.gear);
+    btn.title = t("gearTitle", g);
+    btn.setAttribute("aria-label", t("gearAria", g));
+  });
+
+  if (latestState) {
+    render(latestState);
+  }
+  renderLogs();
+}
 
 function disarmBleConfirm() {
   bleConfirmArmed = false;
@@ -31,8 +313,8 @@ function buildCassette() {
     btn.type = "button";
     btn.className = "cassette-stop";
     btn.dataset.gear = String(g);
-    btn.title = `Marcha ${g} / 24`;
-    btn.setAttribute("aria-label", `Ir para marcha ${g}`);
+    btn.title = t("gearTitle", g);
+    btn.setAttribute("aria-label", t("gearAria", g));
     btn.addEventListener("click", () => post("/api/gear", { gear: g }));
     bar.appendChild(btn);
   }
@@ -159,7 +441,7 @@ function renderPowerWave(history) {
 
   const values = Array.isArray(history) && history.length > 1 ? history : new Array(60).fill(0);
   const peak = Math.max(...values, 0);
-  el("powerPeakBadge").textContent = `Pico ${peak} W`;
+  el("powerPeakBadge").textContent = t("peakWatts", peak);
   hint.classList.toggle("hidden-hint", peak > 0);
 
   const W = 460;
@@ -216,19 +498,19 @@ function render(state) {
   const badge = el("globalBadge");
   const badgeTxt = el("globalBadgeText");
   if (devices.zwift_connected && devices.zwift_virtual_shifting_active && devices.trainer_connected) {
-    badgeTxt.textContent = "Marcha Virtual Ativa";
+    badgeTxt.textContent = t("badgeVsActive");
     badge.className = "status-pill status-ok";
   } else if (devices.zwift_connected && devices.trainer_connected) {
-    badgeTxt.textContent = "Zwift + Rolo Conectados";
+    badgeTxt.textContent = t("badgeBothOk");
     badge.className = "status-pill status-ok";
   } else if (devices.trainer_connected) {
-    badgeTxt.textContent = "Rolo OK · Aguardando Zwift";
+    badgeTxt.textContent = t("badgeTrainerOk");
     badge.className = "status-pill status-warn";
   } else if (devices.ant_stick_detected) {
-    badgeTxt.textContent = "ANT+ OK · Pedale p/ acordar rolo";
+    badgeTxt.textContent = t("badgeAntOk");
     badge.className = "status-pill status-warn";
   } else {
-    badgeTxt.textContent = "Aguardando ANT+ USB";
+    badgeTxt.textContent = t("badgeWaitingAnt");
     badge.className = "status-pill status-muted";
   }
 
@@ -242,10 +524,10 @@ function render(state) {
     if (recording.error) {
       recBtn.classList.remove("recording");
       recBtn.classList.add("recording-error");
-      recTxt.textContent = `REC ERRO · ${recording.samples} pts`;
+      recTxt.textContent = t("recErrBtn", recording.samples);
       recStripDot.classList.remove("active");
       recStripDot.classList.add("error");
-      const errMsg = `Erro na gravação: ${recording.error} — pare e inicie de novo`;
+      const errMsg = t("recErrStrip", recording.error);
       recStripTxt.textContent = errMsg;
       recStripTxt.title = errMsg;
     } else {
@@ -254,19 +536,19 @@ function render(state) {
       recTxt.textContent = `REC ${formatDuration(recording.elapsed_sec)} · ${recording.samples} pts`;
       recStripDot.classList.add("active");
       recStripDot.classList.remove("error");
-      const recMsg = `Gravando: ${recording.file_path || "logs/treino.jsonl"}`;
+      const recMsg = t("recStripActive", recording.file_path || "logs/treino.jsonl");
       recStripTxt.textContent = recMsg;
       recStripTxt.title = recMsg;
     }
   } else {
     recBtn.classList.remove("recording", "recording-error");
-    recTxt.textContent = "Gravar Treino";
+    recTxt.textContent = t("recordWorkout");
     recStripDot.classList.remove("active", "error");
     recStripTxt.removeAttribute("title");
     if (recording && recording.last_saved_file) {
-      recStripTxt.textContent = `Último log salvo: ${recording.last_saved_file}`;
+      recStripTxt.textContent = t("recStripLast", recording.last_saved_file);
     } else {
-      recStripTxt.innerHTML = `Pronto para gravar treino (atalho <kbd>L</kbd>)`;
+      recStripTxt.innerHTML = t("recStripReady");
     }
   }
 
@@ -350,7 +632,8 @@ function render(state) {
 
   el("valZwiftGrade").textContent = formatSigned(telemetry.zwift_grade_pct, 1);
   const offset = Number(telemetry.gear_grade_offset_pct || 0);
-  const offsetTag = offset < -0.05 ? "alívio" : offset > 0.05 ? "carga" : "neutro";
+  const offsetTag =
+    offset < -0.05 ? t("offsetRelief") : offset > 0.05 ? t("offsetLoad") : t("offsetNeutral");
   el("valGearOffset").textContent = `${formatSigned(offset, 1)} (${offsetTag})`;
 
   if (config.control_mode === "basic_resistance") {
@@ -368,45 +651,45 @@ function render(state) {
     el("txtAntStick").textContent = devices.ant_stick_name;
   } else {
     setDot("dotAntStick", "err");
-    el("txtAntStick").textContent = devices.ant_stick_error || "Dongle ANT+ não detectado";
+    el("txtAntStick").textContent = devices.ant_stick_error || t("antNotDetected");
   }
 
   if (devices.trainer_connected) {
     setDot("dotTrainer", "ok");
     el("txtTrainer").textContent = config.simulator_mode
-      ? "Simulador Virtual ativo (ID #2026)"
-      : `ThinkRider X2Max (ID #${devices.trainer_device_id || "auto"})`;
+      ? t("trainerSimActive")
+      : t("trainerConnected", devices.trainer_device_id || "auto");
   } else {
     setDot("dotTrainer", devices.ant_stick_detected ? "warn" : "");
-    el("txtTrainer").textContent = "Aguardando sinal do ThinkRider X2Max...";
+    el("txtTrainer").textContent = t("trainerWaiting");
   }
 
   const hrmBtn = el("btnHrmToggle");
   if (!config.hrm_enabled) {
     setDot("dotHrm", "");
-    el("txtHrm").textContent = "Desativado (clique para reativar canal ANT+)";
-    if (hrmBtn) hrmBtn.textContent = "Ativar";
+    el("txtHrm").textContent = t("hrmOff");
+    if (hrmBtn) hrmBtn.textContent = t("hrmEnable");
   } else if (devices.hrm_connected) {
     setDot("dotHrm", "ok");
     const hrSuffix = hrVal > 0 ? ` · ${hrVal} bpm` : "";
     el("txtHrm").textContent = config.simulator_mode
-      ? `Simulador HRM (ID #2027)${hrSuffix}`
-      : `Sensor ANT+ (ID #${devices.hrm_device_id || "auto"})${hrSuffix}`;
-    if (hrmBtn) hrmBtn.textContent = "Desativar";
+      ? t("hrmSim", hrSuffix)
+      : t("hrmConnected", devices.hrm_device_id || "auto", hrSuffix);
+    if (hrmBtn) hrmBtn.textContent = t("hrmDisable");
   } else {
     setDot("dotHrm", devices.ant_stick_detected ? "warn" : "");
-    el("txtHrm").textContent = "Procurando Garmin / cinta ANT+ (Canal 1)...";
-    if (hrmBtn) hrmBtn.textContent = "Desativar";
+    el("txtHrm").textContent = t("hrmSearching");
+    if (hrmBtn) hrmBtn.textContent = t("hrmDisable");
   }
 
   if (devices.zwift_connected) {
     setDot("dotZwift", "ok");
     el("txtZwift").textContent = devices.zwift_virtual_shifting_active
-      ? `Conectado com Marcha Virtual (${devices.zwift_advertised_name})`
-      : `Conectado como ${devices.zwift_advertised_name}`;
+      ? t("zwiftConnectedVs", devices.zwift_advertised_name)
+      : t("zwiftConnected", devices.zwift_advertised_name);
   } else {
     setDot("dotZwift", "warn");
-    el("txtZwift").textContent = `Pareie "${devices.zwift_advertised_name}" (Wi-Fi/Rede)`;
+    el("txtZwift").textContent = t("zwiftPair", devices.zwift_advertised_name);
   }
 
   const bleBtn = el("btnBleToggle");
@@ -424,34 +707,33 @@ function render(state) {
     const devName = devices.ble_controller_name || "Zwift Controller";
     if (devices.zwift_connected) {
       setDot("dotBle", "warn");
-      txtBle.textContent = `Conectado (${devName}) · bloqueia controle no Zwift`;
+      txtBle.textContent = t("bleBlocksZwift", devName);
       txtBle.classList.add("text-warn");
       bleBtn.classList.add("btn-warn");
     } else {
       setDot("dotBle", "ok");
-      txtBle.textContent = `Conectado: ${devName}`;
+      txtBle.textContent = t("bleConnected", devName);
     }
-    bleBtn.textContent = "Desconectar";
+    bleBtn.textContent = t("bleDisconnect");
   } else if (bleState === "scanning") {
     setDot("dotBle", "warn");
-    txtBle.textContent = "Procurando Zwift Play / Click via BLE...";
-    bleBtn.textContent = "Cancelar";
+    txtBle.textContent = t("bleScanning");
+    bleBtn.textContent = t("bleCancel");
   } else if (bleState === "disconnecting") {
     setDot("dotBle", "warn");
-    txtBle.textContent = "Desconectando e liberando Bluetooth...";
-    bleBtn.textContent = "Liberando...";
+    txtBle.textContent = t("bleDisconnecting");
+    bleBtn.textContent = t("bleReleasing");
     bleBtn.disabled = true;
   } else if (bleConfirmArmed) {
     setDot("dotBle", "warn");
-    txtBle.textContent = "Aviso: vai tirar o controle do Zwift · clique de novo p/ confirmar";
+    txtBle.textContent = t("bleConfirmWarn");
     txtBle.classList.add("text-warn");
-    bleBtn.textContent = "Confirmar BLE";
+    bleBtn.textContent = t("bleConfirmBtn");
     bleBtn.classList.add("btn-warn");
   } else {
     setDot("dotBle", devices.ble_controller_error ? "err" : "");
-    txtBle.textContent =
-      devices.ble_controller_error || "No Zwift, pareie direto no jogo · BLE só p/ outros apps";
-    bleBtn.textContent = "Conectar";
+    txtBle.textContent = devices.ble_controller_error || t("bleHint");
+    bleBtn.textContent = t("bleConnect");
   }
   txtBle.title = txtBle.textContent;
 
@@ -485,7 +767,7 @@ function renderLogs() {
   });
 
   if (filtered.length === 0) {
-    stream.innerHTML = `<div class="log-empty">Nenhum registro encontrado para o filtro atual.</div>`;
+    stream.innerHTML = `<div class="log-empty">${t("logsEmpty")}</div>`;
     return;
   }
 
@@ -516,9 +798,14 @@ function renderLogs() {
 
 buildCassette();
 initTheme();
+initLang();
 
 el("tabCockpit").addEventListener("click", () => setActiveTab("cockpit"));
 el("tabLogs").addEventListener("click", () => setActiveTab("logs"));
+
+el("btnLang").addEventListener("click", () => {
+  applyLang(currentLang === "pt" ? "en" : "pt");
+});
 
 el("btnTheme").addEventListener("click", () => {
   const current = document.documentElement.getAttribute("data-theme") || "light";
@@ -629,9 +916,9 @@ el("weightForm").addEventListener("submit", async (e) => {
   });
   const btn = el("btnWeightSave");
   if (btn) {
-    btn.textContent = "Salvo!";
+    btn.textContent = t("btnSaved");
     setTimeout(() => {
-      btn.textContent = "Salvar";
+      btn.textContent = t("btnSave");
     }, 1200);
   }
 });
@@ -690,9 +977,9 @@ el("btnCopyLogs").addEventListener("click", async () => {
   const btn = el("btnCopyLogs");
   try {
     await navigator.clipboard.writeText(systemLogs.join("\n"));
-    btn.textContent = "Copiado!";
+    btn.textContent = t("btnCopied");
     setTimeout(() => {
-      btn.textContent = "Copiar";
+      btn.textContent = t("btnCopy");
     }, 1500);
   } catch (_) {}
 });

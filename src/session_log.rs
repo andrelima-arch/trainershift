@@ -1,7 +1,7 @@
 //! Gravador de log de treino em JSONL (`logs/treino_YYYYMMDD_HHMMSS.jsonl`).
 //!
 //! Registra a telemetria a 1 Hz (potência, cadência, velocidade, marcha virtual, gear ratio,
-//! fator, inclinação do Zwift, ajuste da marcha, alvo enviado ao ThinkRider X2Max) e todos os
+//! fator, inclinação do Zwift, ajuste da marcha, alvo enviado ao rolo FE-C) e todos os
 //! eventos relevantes (trocas de marcha, comandos Zwift/DirCon, status ANT+) para análise
 //! posterior de calibragem e melhorias.
 
@@ -147,8 +147,9 @@ impl SessionRecorder {
         trainer_device_id: u16,
         advertised_name: &str,
     ) -> anyhow::Result<String> {
+        let logs_dir = crate::config::logs_dir();
         self.start_in(
-            Path::new("logs"),
+            &logs_dir,
             gear_factor,
             rider_weight_kg,
             bike_weight_kg,

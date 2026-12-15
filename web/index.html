@@ -18,20 +18,20 @@
         </div>
         <div class="brand-copy">
           <h1>ZwiftANT</h1>
-          <p>ThinkRider X2Max · Marcha Virtual</p>
+          <p data-i18n="brandSubtitle">ANT+ FE-C · Marcha Virtual</p>
         </div>
       </div>
 
       <!-- ABAS ESTILO NEUMÓRFICO -->
       <nav class="nav-tiles" aria-label="Navegação principal">
-        <button id="tabCockpit" class="nav-tile active" data-tab="cockpit" title="Cockpit (Tecla 1)">
+        <button id="tabCockpit" class="nav-tile active" data-tab="cockpit" title="Cockpit (Tecla 1)" data-i18n-title="tabCockpitTitle">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 14l4-4" />
             <path d="M3.34 19a10 10 0 1 1 17.32 0" />
           </svg>
           <span>Cockpit</span>
         </button>
-        <button id="tabLogs" class="nav-tile" data-tab="logs" title="Logs em tempo real (Tecla 2)">
+        <button id="tabLogs" class="nav-tile" data-tab="logs" title="Logs em tempo real (Tecla 2)" data-i18n-title="tabLogsTitle">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="4 17 10 11 4 5" />
             <line x1="12" y1="19" x2="20" y2="19" />
@@ -45,15 +45,17 @@
       <div class="topbar-actions">
         <div id="globalBadge" class="status-pill status-muted">
           <span class="pulse-dot"></span>
-          <span id="globalBadgeText">Inicializando...</span>
+          <span id="globalBadgeText" data-i18n="initializing">Inicializando...</span>
         </div>
 
-        <button id="btnRecord" class="record-btn" title="Gravar log de treino em JSONL (Tecla L)">
+        <button id="btnRecord" class="record-btn" title="Gravar log de treino em JSONL (Tecla L)" data-i18n-title="recordBtnTitle">
           <span class="rec-dot"></span>
-          <span id="btnRecordText">Gravar Treino</span>
+          <span id="btnRecordText" data-i18n="recordWorkout">Gravar Treino</span>
         </button>
 
-        <button id="btnTheme" class="icon-tile" title="Alternar tema claro / escuro" aria-label="Alternar tema">
+        <button id="btnLang" class="icon-tile lang-tile" title="Alternar idioma (PT / EN)" data-i18n-title="langBtnTitle" aria-label="Language">PT</button>
+
+        <button id="btnTheme" class="icon-tile" title="Alternar tema claro / escuro" data-i18n-title="themeBtnTitle" aria-label="Alternar tema">
           <svg id="iconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
           </svg>
@@ -78,14 +80,14 @@
       <section class="neu-card card-gear">
         <div class="card-head">
           <div class="card-title-group">
-            <span class="eyebrow">Transmissão Virtual</span>
-            <h2>Marcha Virtual</h2>
+            <span class="eyebrow" data-i18n="eyebrowDrivetrain">Transmissão Virtual</span>
+            <h2 data-i18n="titleVirtualGear">Marcha Virtual</h2>
           </div>
           <span id="gearSourceBadge" class="soft-chip">Padrão</span>
         </div>
 
         <div class="gear-stage">
-          <button id="btnShiftDown" class="shift-orb" title="Descer marcha (← ou [)" aria-label="Descer marcha">
+          <button id="btnShiftDown" class="shift-orb" title="Descer marcha (← ou [)" data-i18n-title="shiftDownTitle" aria-label="Descer marcha">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
               <line x1="6" y1="12" x2="18" y2="12" />
             </svg>
@@ -106,11 +108,11 @@
             </svg>
             <div class="radial-disc">
               <span id="virtualGear" class="gear-big">11</span>
-              <span class="gear-sub">de 24</span>
+              <span class="gear-sub" data-i18n="of24">de 24</span>
             </div>
           </div>
 
-          <button id="btnShiftUp" class="shift-orb shift-orb-accent" title="Subir marcha (→ ou ])" aria-label="Subir marcha">
+          <button id="btnShiftUp" class="shift-orb shift-orb-accent" title="Subir marcha (→ ou ])" data-i18n-title="shiftUpTitle" aria-label="Subir marcha">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
               <line x1="12" y1="6" x2="12" y2="18" />
               <line x1="6" y1="12" x2="18" y2="12" />
@@ -122,9 +124,9 @@
         <div class="ratio-pill neu-inset">
           <span>Zwift <strong id="zwiftRatio">2.22</strong></span>
           <span class="op">×</span>
-          <span>Fator <strong id="factorInline" class="text-accent">1.00</strong></span>
+          <span><span data-i18n="lblFactor">Fator</span> <strong id="factorInline" class="text-accent">1.00</strong></span>
           <span class="op">=</span>
-          <span>Relação <strong id="effectiveRatio" class="text-strong">2.22</strong></span>
+          <span><span data-i18n="lblRatio">Relação</span> <strong id="effectiveRatio" class="text-strong">2.22</strong></span>
         </div>
 
         <!-- BARRA TIMELINE / CASSETE 1..24 -->
@@ -136,9 +138,9 @@
             <div id="cassetteBar" class="cassette-stops" aria-label="Selecionar marcha 1 a 24"></div>
           </div>
           <div class="cassette-labels">
-            <span>1 · Leve</span>
-            <span class="shortcut-hint">Teclado: <kbd>←</kbd> <kbd>→</kbd></span>
-            <span>24 · Pesada</span>
+            <span data-i18n="gearEasy">1 · Leve</span>
+            <span class="shortcut-hint" data-i18n-html="keyboardArrows">Teclado: <kbd>←</kbd> <kbd>→</kbd></span>
+            <span data-i18n="gearHard">24 · Pesada</span>
           </div>
         </div>
       </section>
@@ -147,8 +149,8 @@
       <section class="neu-card card-factor">
         <div class="card-head">
           <div class="card-title-group">
-            <span class="eyebrow">Calibragem Global</span>
-            <h2>Fator de Gear Ratio</h2>
+            <span class="eyebrow" data-i18n="eyebrowCalibration">Calibragem Global</span>
+            <h2 data-i18n="titleGearFactor">Fator de Gear Ratio</h2>
           </div>
           <span id="factorBadge" class="accent-pill">1.00×</span>
         </div>
@@ -168,14 +170,14 @@
             <div class="slider-rail">
               <div id="factorFill" class="slider-fill"></div>
             </div>
-            <input id="factorSlider" type="range" min="0.25" max="4.00" step="0.05" value="1.00" aria-label="Fator de Gear Ratio" />
+            <input id="factorSlider" type="range" min="0.25" max="4.00" step="0.05" value="1.00" aria-label="Gear Ratio Factor" />
           </div>
           <span id="sliderPct" class="slider-readout">1.00×</span>
         </div>
         <div class="slider-scale">
-          <span>0.25× Mais leve</span>
-          <span>Teclas <kbd>↑</kbd> <kbd>↓</kbd></span>
-          <span>4.00× Mais pesado</span>
+          <span data-i18n="scaleLighter">0.25× Mais leve</span>
+          <span data-i18n-html="keysUpDown">Teclas <kbd>↑</kbd> <kbd>↓</kbd></span>
+          <span data-i18n="scaleHeavier">4.00× Mais pesado</span>
         </div>
 
         <!-- VALOR CUSTOMIZADO + MODO ANT+ -->
@@ -188,16 +190,17 @@
               max="4.00"
               step="0.01"
               placeholder="Ex: 1.15"
-              aria-label="Definir valor exato de fator"
+              data-i18n-placeholder="customFactorPlaceholder"
+              aria-label="Custom gear factor"
             />
-            <button type="submit" class="apply-pill">Aplicar</button>
+            <button type="submit" class="apply-pill" data-i18n="btnApply">Aplicar</button>
           </form>
 
           <div class="mode-block">
-            <span class="micro-label">Controle ANT+ FE-C</span>
+            <span class="micro-label" data-i18n="lblAntControl">Controle ANT+ FE-C</span>
             <div class="segmented-well neu-inset" id="controlModeGroup">
-              <button type="button" class="seg-pill active" data-mode="simulation_grade">Simulação (%)</button>
-              <button type="button" class="seg-pill" data-mode="basic_resistance">Básica</button>
+              <button type="button" class="seg-pill active" data-mode="simulation_grade" data-i18n="modeSim">Simulação (%)</button>
+              <button type="button" class="seg-pill" data-mode="basic_resistance" data-i18n="modeBasic">Básica</button>
             </div>
           </div>
         </div>
@@ -206,27 +209,27 @@
         <div class="weight-block">
           <div class="weight-head">
             <div class="weight-meta">
-              <span class="micro-label">Peso (Rolo FE-C)</span>
+              <span class="micro-label" data-i18n="lblWeightFec">Peso (Rolo FE-C)</span>
               <span id="weightSourceBadge" class="weight-chip">Auto · 84.0 kg</span>
             </div>
-            <div class="segmented-well weight-mode-well neu-inset" id="weightModeGroup" role="group" aria-label="Origem do peso">
-              <button type="button" class="seg-pill active" data-weight-mode="auto" title="Sincronizar peso automaticamente com o Zwift">Auto Zwift</button>
-              <button type="button" class="seg-pill" data-weight-mode="manual" title="Fixar peso manualmente (ignora o Zwift)">Manual</button>
+            <div class="segmented-well weight-mode-well neu-inset" id="weightModeGroup" role="group" aria-label="Weight source">
+              <button type="button" class="seg-pill active" data-weight-mode="auto" title="Sincronizar peso automaticamente com o Zwift" data-i18n-title="weightAutoTitle" data-i18n="weightAuto">Auto Zwift</button>
+              <button type="button" class="seg-pill" data-weight-mode="manual" title="Fixar peso manualmente (ignora o Zwift)" data-i18n-title="weightManualTitle" data-i18n="weightManual">Manual</button>
             </div>
           </div>
           <form id="weightForm" class="weight-form neu-inset is-auto">
-            <label class="weight-field" title="Peso do ciclista em kg (30 a 250)">
-              <span class="wf-lbl">Ciclista</span>
-              <input id="riderWeightInput" type="number" min="30" max="250" step="0.5" value="75.0" disabled aria-label="Peso do ciclista em kg" />
+            <label class="weight-field" title="Peso do ciclista em kg (30 a 250)" data-i18n-title="riderWeightTitle">
+              <span class="wf-lbl" data-i18n="lblRider">Ciclista</span>
+              <input id="riderWeightInput" type="number" min="30" max="250" step="0.5" value="75.0" disabled aria-label="Rider weight kg" />
               <span class="wf-unit">kg</span>
             </label>
             <span class="weight-sep" aria-hidden="true"></span>
-            <label class="weight-field" title="Peso da bicicleta em kg (2 a 50)">
-              <span class="wf-lbl">Bike</span>
-              <input id="bikeWeightInput" type="number" min="2" max="50" step="0.5" value="9.0" disabled aria-label="Peso da bike em kg" />
+            <label class="weight-field" title="Peso da bicicleta em kg (2 a 50)" data-i18n-title="bikeWeightTitle">
+              <span class="wf-lbl" data-i18n="lblBike">Bike</span>
+              <input id="bikeWeightInput" type="number" min="2" max="50" step="0.5" value="9.0" disabled aria-label="Bike weight kg" />
               <span class="wf-unit">kg</span>
             </label>
-            <button type="submit" id="btnWeightSave" class="apply-pill hidden">Salvar</button>
+            <button type="submit" id="btnWeightSave" class="apply-pill hidden" data-i18n="btnSave">Salvar</button>
           </form>
         </div>
       </section>
@@ -235,36 +238,36 @@
       <section class="neu-card card-telemetry">
         <div class="card-head">
           <div class="card-title-group">
-            <span class="eyebrow">Tempo Real · 60s</span>
-            <h2>Telemetria &amp; Resistência</h2>
+            <span class="eyebrow" data-i18n="eyebrowRealtime">Tempo Real · 60s</span>
+            <h2 data-i18n="titleTelemetry">Telemetria &amp; Resistência</h2>
           </div>
           <span id="powerPeakBadge" class="soft-chip">Pico 0 W</span>
         </div>
 
         <div class="metrics-trio">
           <div class="metric-tile metric-power">
-            <span class="metric-label">Potência</span>
+            <span class="metric-label" data-i18n="metricPower">Potência</span>
             <div class="metric-val-row">
               <span id="valPower" class="metric-num text-accent">0</span>
               <span class="metric-unit">W</span>
             </div>
           </div>
           <div class="metric-tile">
-            <span class="metric-label">Cadência</span>
+            <span class="metric-label" data-i18n="metricCadence">Cadência</span>
             <div class="metric-val-row">
               <span id="valCadence" class="metric-num">0</span>
               <span class="metric-unit">rpm</span>
             </div>
           </div>
           <div class="metric-tile">
-            <span class="metric-label">Cardíaco</span>
+            <span class="metric-label" data-i18n="metricHr">Cardíaco</span>
             <div class="metric-val-row">
               <span id="valHeartRate" class="metric-num text-hr">--</span>
               <span class="metric-unit">bpm</span>
             </div>
           </div>
           <div class="metric-tile">
-            <span class="metric-label">Velocidade</span>
+            <span class="metric-label" data-i18n="metricSpeed">Velocidade</span>
             <div class="metric-val-row">
               <span id="valSpeed" class="metric-num">0.0</span>
               <span class="metric-unit">km/h</span>
@@ -274,7 +277,7 @@
 
         <!-- GRÁFICO DE ONDA SUAVE SVG (ESTILO REFERÊNCIA) -->
         <div class="wave-chart-card neu-inset">
-          <svg id="powerChartSvg" class="wave-svg" viewBox="0 0 460 100" preserveAspectRatio="none" aria-label="Histórico de potência dos últimos 60 segundos">
+          <svg id="powerChartSvg" class="wave-svg" viewBox="0 0 460 100" preserveAspectRatio="none" aria-label="Power history 60s">
             <defs>
               <linearGradient id="waveAreaGrad" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stop-color="#2563EB" stop-opacity="0.58" />
@@ -294,23 +297,23 @@
             <path id="waveLinePath" class="wave-line" d="" />
           </svg>
           <span id="waveTipMarker" class="wave-tip-marker" aria-hidden="true"></span>
-          <span id="chartEmptyHint" class="chart-hint">Pedale ou ative o Simulador para ver a curva de potência</span>
+          <span id="chartEmptyHint" class="chart-hint" data-i18n="chartEmptyHint">Pedale ou ative o Simulador para ver a curva de potência</span>
         </div>
 
         <!-- EQUAÇÃO DE INCLINAÇÃO / RESISTÊNCIA -->
         <div class="grade-bar neu-inset">
           <div class="grade-step">
-            <span class="grade-lbl">Pista Zwift</span>
+            <span class="grade-lbl" data-i18n="lblZwiftGrade">Pista Zwift</span>
             <strong id="valZwiftGrade">+0.0%</strong>
           </div>
           <span class="grade-op">+</span>
           <div class="grade-step">
-            <span class="grade-lbl">Ajuste Marcha</span>
+            <span class="grade-lbl" data-i18n="lblGearOffset">Ajuste Marcha</span>
             <strong id="valGearOffset" class="text-sky">0.0%</strong>
           </div>
           <span class="grade-op">=</span>
           <div class="grade-step grade-target">
-            <span class="grade-lbl">Alvo X2Max</span>
+            <span class="grade-lbl" data-i18n="lblTrainerTarget">Alvo Rolo</span>
             <strong id="valTrainerGrade" class="text-accent">+0.0%</strong>
           </div>
         </div>
@@ -320,13 +323,13 @@
       <section class="neu-card card-devices">
         <div class="card-head">
           <div class="card-title-group">
-            <span class="eyebrow">Conexões &amp; Hardware</span>
-            <h2>Dispositivos</h2>
+            <span class="eyebrow" data-i18n="eyebrowHardware">Conexões &amp; Hardware</span>
+            <h2 data-i18n="titleDevices">Dispositivos</h2>
           </div>
 
           <!-- TOGGLE SWITCH NEUMÓRFICO (ESTILO REFERÊNCIA ON) -->
-          <label class="neu-switch" title="Gera dados virtuais para testar sem pedalar">
-            <span class="switch-caption">Simulador</span>
+          <label class="neu-switch" title="Gera dados virtuais para testar sem pedalar" data-i18n-title="simSwitchTitle">
+            <span class="switch-caption" data-i18n="lblSimulator">Simulador</span>
             <input type="checkbox" id="chkSimulator" />
             <span class="switch-track">
               <span class="switch-label-on">ON</span>
@@ -351,7 +354,7 @@
               <div class="device-name">ANT+ USB</div>
               <div class="device-desc" id="txtAntStick">Procurando dongle...</div>
             </div>
-            <button id="btnAntRescan" class="soft-action-btn">Rebuscar</button>
+            <button id="btnAntRescan" class="soft-action-btn" data-i18n="btnRescan">Rebuscar</button>
           </div>
 
           <div class="device-row">
@@ -365,8 +368,8 @@
               </svg>
             </div>
             <div class="device-meta">
-              <div class="device-name">Rolo FE-C</div>
-              <div class="device-desc" id="txtTrainer">Aguardando ThinkRider X2Max...</div>
+              <div class="device-name" data-i18n="devTrainer">Smart Trainer FE-C</div>
+              <div class="device-desc" id="txtTrainer">Aguardando Smart Trainer ANT+ FE-C...</div>
             </div>
           </div>
 
@@ -378,7 +381,7 @@
               </svg>
             </div>
             <div class="device-meta">
-              <div class="device-name">Freq. Cardíaca (ANT+ HRM)</div>
+              <div class="device-name" data-i18n="devHrm">Freq. Cardíaca (ANT+ HRM)</div>
               <div class="device-desc" id="txtHrm">Procurando sensor cardíaco ANT+...</div>
             </div>
             <button id="btnHrmToggle" class="soft-action-btn">Ativo</button>
@@ -394,12 +397,12 @@
               </svg>
             </div>
             <div class="device-meta">
-              <div class="device-name">Zwift (Wi-Fi / Rede)</div>
+              <div class="device-name" data-i18n="devZwift">Zwift (Wi-Fi / Rede)</div>
               <div class="device-desc" id="txtZwift">Pareie "KICKR CORE 0001"</div>
             </div>
           </div>
 
-          <div class="device-row" id="rowBle" title="No Zwift, pareie o Zwift Play diretamente no jogo (Controls) para manter direção, freio e menus. Conectar via BLE aqui ocupa a única conexão Bluetooth do controle e serve apenas para outros apps sem suporte nativo.">
+          <div class="device-row" id="rowBle" title="No Zwift, pareie o Zwift Play diretamente no jogo (Controls) para manter direção, freio e menus. Conectar via BLE aqui ocupa a única conexão Bluetooth do controle e serve apenas para outros apps sem suporte nativo." data-i18n-title="rowBleTitle">
             <div class="device-icon-wrap">
               <span class="status-dot" id="dotBle"></span>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -407,7 +410,7 @@
               </svg>
             </div>
             <div class="device-meta">
-              <div class="device-name">Zwift Play / Click (BLE opcional)</div>
+              <div class="device-name" data-i18n="devBle">Zwift Play / Click (BLE opcional)</div>
               <div class="device-desc" id="txtBle">No Zwift, pareie direto no jogo · BLE só p/ outros apps</div>
             </div>
             <button id="btnBleToggle" class="soft-action-btn">Conectar</button>
@@ -427,22 +430,22 @@
       <div class="neu-card logs-card">
         <div class="logs-toolbar">
           <div class="card-title-group">
-            <span class="eyebrow">Diagnóstico ao Vivo</span>
-            <h2>Logs do Sistema &amp; Eventos</h2>
+            <span class="eyebrow" data-i18n="eyebrowLiveDiag">Diagnóstico ao Vivo</span>
+            <h2 data-i18n="titleLogs">Logs do Sistema &amp; Eventos</h2>
           </div>
 
           <div class="logs-controls">
             <div class="segmented-well neu-inset" id="logFilterGroup">
-              <button type="button" class="seg-pill active" data-filter="all">Todos</button>
+              <button type="button" class="seg-pill active" data-filter="all" data-i18n="filterAll">Todos</button>
               <button type="button" class="seg-pill" data-filter="info">Info</button>
-              <button type="button" class="seg-pill" data-filter="warn">Avisos / Erros</button>
+              <button type="button" class="seg-pill" data-filter="warn" data-i18n="filterWarn">Avisos / Erros</button>
             </div>
 
             <div class="search-well neu-inset">
-              <input id="logSearchInput" type="search" placeholder="Filtrar logs..." aria-label="Filtrar logs" />
+              <input id="logSearchInput" type="search" placeholder="Filtrar logs..." data-i18n-placeholder="filterLogsPlaceholder" aria-label="Filter logs" />
             </div>
 
-            <button id="btnCopyLogs" class="soft-action-btn">Copiar</button>
+            <button id="btnCopyLogs" class="soft-action-btn" data-i18n="btnCopy">Copiar</button>
           </div>
         </div>
 

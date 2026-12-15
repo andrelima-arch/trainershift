@@ -3,7 +3,7 @@
 //!
 //! Tudo em uma única janela do Windows Terminal / PowerShell / CMD:
 //! - Aba `1 Cockpit`: dígitos grandes (Marcha Virtual + Potência), gráfico sparkline 60s,
-//!   breakdown claro de inclinação (Zwift + Ajuste Marcha = Alvo X2Max), Fator de Gear Ratio
+//!   breakdown claro de inclinação (Zwift + Ajuste Marcha = Alvo Rolo), Fator de Gear Ratio
 //!   até 4.00× com entrada numérica customizada (`[G]`), gravador de treino (`[L]`) e dispositivos.
 //! - Aba `2 Logs`: stream completo de logs ao vivo com rolagem e destaque colorido por nível.
 
@@ -741,7 +741,7 @@ fn render_telemetry_panel(frame: &mut Frame, area: Rect, state: &UiStateSnapshot
         .constraints([
             Constraint::Length(4), // Potência grande + Cadência + Velocidade
             Constraint::Length(3), // Sparkline de potência 60s
-            Constraint::Min(3),    // Breakdown transparente de Inclinação (Zwift + Marcha = X2Max)
+            Constraint::Min(3),    // Breakdown transparente de Inclinação (Zwift + Marcha = Rolo)
         ])
         .split(inner);
 
@@ -805,7 +805,7 @@ fn render_telemetry_panel(frame: &mut Frame, area: Rect, state: &UiStateSnapshot
         .style(Style::default().fg(C_ORANGE).bg(C_CARD_ALT));
     frame.render_widget(spark, rows[1]);
 
-    // Linha 3: Breakdown claro de Inclinação -> Resistência X2Max
+    // Linha 3: Breakdown claro de Inclinação -> Resistência do rolo FE-C
     let offset = t.gear_grade_offset_pct;
     let (offset_tag, offset_col) = if offset.abs() < 0.05 {
         ("neutro", C_MUTED)
@@ -833,7 +833,7 @@ fn render_telemetry_panel(frame: &mut Frame, area: Rect, state: &UiStateSnapshot
                 format!("{:+.1}% ({})", offset, offset_tag),
                 Style::default().fg(offset_col).add_modifier(Modifier::BOLD),
             ),
-            Span::styled("   =   X2Max ", Style::default().fg(C_MUTED)),
+            Span::styled("   =   Rolo ", Style::default().fg(C_MUTED)),
             Span::styled(
                 target_str,
                 Style::default().fg(C_ORANGE).add_modifier(Modifier::BOLD),
@@ -983,7 +983,7 @@ fn render_devices_panel(frame: &mut Frame, area: Rect, state: &UiStateSnapshot) 
         let label = if c.simulator_mode {
             "Simulador Virtual (ID #2026)".into()
         } else {
-            format!("ThinkRider X2Max (ID #{})", d.trainer_device_id)
+            format!("Smart Trainer FE-C (ID #{})", d.trainer_device_id)
         };
         (C_GREEN, label)
     } else if d.ant_stick_detected {

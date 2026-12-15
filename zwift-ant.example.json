@@ -8,5 +8,7 @@
   "preferred_hrm_device_id": 0,
   "rider_weight_kg": 75.0,
   "bike_weight_kg": 9.0,
-  "use_custom_weight": false
+  "use_custom_weight": false,
+  "min_grade_pct": -10.0,
+  "max_grade_pct": 16.0
 }

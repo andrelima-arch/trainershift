@@ -2,7 +2,9 @@
 name = "zwift-ant"
 version = "0.1.0"
 edition = "2024"
-description = "Ponte ANT+ FE-C (ThinkRider X2Max) para Marcha Virtual nativa no Zwift"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/andrelima-arch/zwift-ant"
+description = "Ponte ANT+ FE-C para Marcha Virtual nativa no Zwift via Direct Connect"
 
 [dependencies]
 tokio = { version = "1", features = ["full"] }
