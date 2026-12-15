@@ -20,6 +20,9 @@ const ANT_PID_USB2: u16 = 0x1008;
 const ANT_PID_USBM: u16 = 0x1009;
 
 const ANT_SYNC: u8 = 0xA4;
+/// Maior payload de uma mensagem ANT (MESG_MAX_SIZE_VALUE = 41 na biblioteca ANT, que já
+/// inclui sync, tamanho, id e checksum; o payload em si é menor). Acima disto é lixo.
+const MAX_ANT_PAYLOAD: usize = 41;
 const ANTPLUS_NETWORK_KEY: [u8; 8] = [0xB9, 0xA5, 0x21, 0xFB, 0xBD, 0x72, 0xC3, 0x45];
 
 // ANT Message IDs
@@ -38,6 +41,8 @@ const MSG_SET_CHANNEL_ID: u8 = 0x51;
 const MSG_SET_LP_SEARCH_TIMEOUT: u8 = 0x63;
 const MSG_ENABLE_EXT_RX: u8 = 0x66;
 const MSG_STARTUP: u8 = 0x6F;
+const MSG_REQUEST: u8 = 0x4D;
+const MSG_CHANNEL_STATUS: u8 = 0x52;
 
 // ANT Channel Event Codes (quando msg_id == 0x40 e payload[1] == 0x01)
 const EVENT_RX_SEARCH_TIMEOUT: u8 = 0x01;
@@ -49,6 +54,8 @@ const EVENT_CHANNEL_COLLISION: u8 = 0x09;
 // ANT Response Codes (quando msg_id == 0x40 e payload[1] == MSG_ACKNOWLEDGED_DATA)
 const RESPONSE_NO_ERROR: u8 = 0x00;
 const RESPONSE_TRANSFER_IN_PROGRESS: u8 = 0x1F;
+/// CHANNEL_IN_WRONG_STATE: o canal já está no estado pedido (ex.: já atribuído/aberto).
+const RESPONSE_CHANNEL_IN_WRONG_STATE: u8 = 0x15;
 
 const CH_FEC: u8 = 0x00;
 const CH_HRM: u8 = 0x01;
@@ -446,6 +453,10 @@ pub fn decode_fec_page19(data: &[u8; 8]) -> FecPage19 {
 pub struct Page19Tracker {
     last_event_count: Option<u8>,
     last_change: Instant,
+    /// Últimos valores válidos vistos no pacote (o que o rolo está mandando).
+    packet_power_watts: u16,
+    packet_cadence_rpm: u8,
+    /// Valores reportados (zerados quando o buffer congela).
     power_watts: u16,
     cadence_rpm: u8,
 }
@@ -457,6 +468,8 @@ impl Page19Tracker {
         Self {
             last_event_count: None,
             last_change: now,
+            packet_power_watts: 0,
+            packet_cadence_rpm: 0,
             power_watts: 0,
             cadence_rpm: 0,
         }
@@ -464,16 +477,20 @@ impl Page19Tracker {
 
     /// Aplica um pacote e devolve `(potência, cadência)` a reportar.
     pub fn update(&mut self, page: FecPage19, now: Instant) -> (u16, u8) {
-        // Lê sempre os valores válidos do pacote (nunca ignora atualizações)
-        let pkt_cad = page.cadence_rpm.unwrap_or(self.cadence_rpm);
-        let pkt_pow = page.power_watts.unwrap_or(self.power_watts);
+        // Campo inválido (0xFF / 0x0FFF) mantém o último valor válido do rolo.
+        let pkt_cad = page.cadence_rpm.unwrap_or(self.packet_cadence_rpm);
+        let pkt_pow = page.power_watts.unwrap_or(self.packet_power_watts);
 
+        // Compara com o último *pacote*, não com o valor reportado: depois de zerar um
+        // buffer congelado, o mesmo pacote repetido não pode contar como mudança.
         let progressed = self.last_event_count != Some(page.event_count)
-            || pkt_pow != self.power_watts
-            || pkt_cad != self.cadence_rpm;
+            || pkt_pow != self.packet_power_watts
+            || pkt_cad != self.packet_cadence_rpm;
         if progressed {
             self.last_event_count = Some(page.event_count);
             self.last_change = now;
+            self.packet_power_watts = pkt_pow;
+            self.packet_cadence_rpm = pkt_cad;
             self.power_watts = pkt_pow;
             self.cadence_rpm = pkt_cad;
         } else if now.duration_since(self.last_change) > Self::STALE_AFTER {
@@ -487,6 +504,70 @@ impl Page19Tracker {
     /// Chamado quando o sinal do rolo é perdido: o próximo pacote conta como novo.
     pub fn forget_event_count(&mut self) {
         self.last_event_count = None;
+    }
+}
+
+/// O que fazer com o dongle neste instante (ver [`StickWatchdog`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StickCheck {
+    Idle,
+    /// Pedir o status do canal 0 para ver se o dongle ainda responde.
+    SendProbe,
+    /// O dongle não respondeu às sondas: encerrar a sessão e reabrir o USB.
+    Unresponsive,
+}
+
+/// Detecta um dongle que parou de responder sem dar erro de USB.
+///
+/// Silêncio sozinho não basta: enquanto o canal procura o rolo, o dongle pode ficar sem
+/// mandar nada. Por isso, depois de `SILENCE_BEFORE_PROBE` sem frames, manda uma sonda
+/// (`MSG_REQUEST` de Channel Status, que é um comando local ao dongle e não ocupa o rádio)
+/// e só desiste depois de `MAX_UNANSWERED` sondas sem resposta.
+#[derive(Debug, Clone)]
+pub struct StickWatchdog {
+    last_frame: Instant,
+    probe_sent_at: Option<Instant>,
+    unanswered: u8,
+}
+
+impl StickWatchdog {
+    pub const SILENCE_BEFORE_PROBE: Duration = Duration::from_secs(5);
+    pub const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
+    pub const MAX_UNANSWERED: u8 = 2;
+
+    pub fn new(now: Instant) -> Self {
+        Self {
+            last_frame: now,
+            probe_sent_at: None,
+            unanswered: 0,
+        }
+    }
+
+    /// Qualquer frame válido do dongle prova que ele está vivo.
+    pub fn on_frame(&mut self, now: Instant) {
+        self.last_frame = now;
+        self.probe_sent_at = None;
+        self.unanswered = 0;
+    }
+
+    pub fn poll(&mut self, now: Instant) -> StickCheck {
+        match self.probe_sent_at {
+            Some(sent) if now.duration_since(sent) < Self::PROBE_TIMEOUT => StickCheck::Idle,
+            Some(_) => {
+                self.unanswered = self.unanswered.saturating_add(1);
+                if self.unanswered >= Self::MAX_UNANSWERED {
+                    StickCheck::Unresponsive
+                } else {
+                    self.probe_sent_at = Some(now);
+                    StickCheck::SendProbe
+                }
+            }
+            None if now.duration_since(self.last_frame) >= Self::SILENCE_BEFORE_PROBE => {
+                self.probe_sent_at = Some(now);
+                StickCheck::SendProbe
+            }
+            None => StickCheck::Idle,
+        }
     }
 }
 
@@ -518,6 +599,12 @@ impl AntFrameParser {
                 break;
             }
             let payload_len = self.buf[1] as usize;
+            if payload_len > MAX_ANT_PAYLOAD {
+                // Nenhuma mensagem ANT tem esse tamanho: é um 0xA4 perdido no meio de lixo.
+                // Descarta já, em vez de esperar até 259 bytes e segurar os frames válidos.
+                self.buf.remove(0);
+                continue;
+            }
             let total_len = payload_len + 4;
             if self.buf.len() < total_len {
                 break;
@@ -661,6 +748,25 @@ impl Drop for AntUsbTransport {
     }
 }
 
+/// Espera antes de reabrir o dongle depois de `consecutive_failures` sessões seguidas
+/// que falharam: 2 s, 2 s, 4 s, 8 s e depois 10 s.
+///
+/// A 1ª nova tentativa fica em 2 s de propósito: é ela que recupera um canal deixado
+/// aberto por um processo anterior (resposta `0x15`). Dongle ausente não entra na conta
+/// (continua sendo procurado a cada 2 s, para detectar logo quando for reconectado).
+pub fn ant_retry_delay(consecutive_failures: u32) -> Duration {
+    let secs = match consecutive_failures {
+        0 | 1 => 2,
+        2 => 4,
+        3 => 8,
+        _ => 10,
+    };
+    Duration::from_secs(secs)
+}
+
+/// Uma sessão que durou pelo menos isto é considerada saudável e zera a contagem de falhas.
+const HEALTHY_SESSION: Duration = Duration::from_secs(30);
+
 fn ant_worker_loop(
     event_tx: mpsc::UnboundedSender<AntEvent>,
     cmd_rx: watch::Receiver<TrainerResistanceCommand>,
@@ -671,6 +777,7 @@ fn ant_worker_loop(
     preferred_hrm_device_id: u16,
 ) {
     let mut sim_phase: f64 = 0.0;
+    let mut consecutive_failures: u32 = 0;
 
     loop {
         if simulator_flag.load(Ordering::Relaxed) {
@@ -732,7 +839,8 @@ fn ant_worker_loop(
                     error: None,
                 });
 
-                if let Err(err) = run_ant_session(
+                let session_start = Instant::now();
+                let result = run_ant_session(
                     &transport,
                     &event_tx,
                     &cmd_rx,
@@ -741,7 +849,13 @@ fn ant_worker_loop(
                     &hrm_enabled_flag,
                     preferred_device_id,
                     preferred_hrm_device_id,
-                ) {
+                );
+                consecutive_failures = match &result {
+                    Ok(()) => 0,
+                    Err(_) if session_start.elapsed() >= HEALTHY_SESSION => 1,
+                    Err(_) => consecutive_failures.saturating_add(1),
+                };
+                if let Err(err) = result {
                     warn!("Sessão ANT+ encerrada: {}", err);
                     let _ = event_tx.send(AntEvent::TrainerDisconnected);
                     let _ = event_tx.send(AntEvent::HrmDisconnected);
@@ -755,6 +869,8 @@ fn ant_worker_loop(
                 transport.close_channel_best_effort();
             }
             Err(err) => {
+                // Dongle ausente: procura a cada 2 s, sem herdar a espera de falhas anteriores.
+                consecutive_failures = 0;
                 debug!("ANT+ USB indisponível: {}", err);
                 let _ = event_tx.send(AntEvent::StickStatus {
                     detected: false,
@@ -766,10 +882,23 @@ fn ant_worker_loop(
             }
         }
 
-        // Aguarda 2s antes de tentar reconectar (interrompe imediatamente se entrar em simulador ou rescan)
-        for _ in 0..20 {
-            if simulator_flag.load(Ordering::Relaxed) || rescan_flag.swap(false, Ordering::Relaxed)
-            {
+        // Aguarda antes de tentar reconectar (interrompe imediatamente se entrar em simulador
+        // ou rescan; o rescan manual também zera a contagem de falhas).
+        let delay = ant_retry_delay(consecutive_failures);
+        if consecutive_failures >= 2 {
+            info!(
+                "ANT+: {} falhas seguidas, nova tentativa em {} s",
+                consecutive_failures,
+                delay.as_secs()
+            );
+        }
+        let wait_until = Instant::now() + delay;
+        while Instant::now() < wait_until {
+            if simulator_flag.load(Ordering::Relaxed) {
+                break;
+            }
+            if rescan_flag.swap(false, Ordering::Relaxed) {
+                consecutive_failures = 0;
                 break;
             }
             std::thread::sleep(Duration::from_millis(100));
@@ -868,12 +997,49 @@ fn send_ant(transport: &AntUsbTransport, msg_id: u8, payload: &[u8]) -> anyhow::
 }
 
 /// Envia um comando de configuração ANT+ e aguarda a resposta `0x40` correspondente do dongle.
+/// Resultado da confirmação (channel response) de um comando de configuração ANT+.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AckResult {
+    /// Código devolvido pelo rádio (`0x00` = sucesso).
+    Code(u8),
+    /// Nenhuma confirmação em 600 ms.
+    Timeout,
+}
+
+impl std::fmt::Display for AckResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AckResult::Code(c) => write!(f, "{c:02X}"),
+            AckResult::Timeout => write!(f, "--"),
+        }
+    }
+}
+
+/// Decide se um comando de configuração deu certo, dada a primeira tentativa e a
+/// eventual repetição depois de um timeout.
+///
+/// Só se repete depois de timeout. Na repetição, `0x15` (CHANNEL_IN_WRONG_STATE) conta
+/// como sucesso para ASSIGN e OPEN: a confirmação da 1ª tentativa pode ter se perdido
+/// depois de o comando ser aplicado. Na 1ª tentativa, `0x15` é falha: indica um canal
+/// deixado aberto por um processo anterior, e a sessão precisa recomeçar com reset.
+pub fn ack_accepted(msg_id: u8, first: AckResult, retry: Option<AckResult>) -> bool {
+    let idempotent_on_retry = msg_id == MSG_ASSIGN_CHANNEL || msg_id == MSG_OPEN_CHANNEL;
+    match (first, retry) {
+        (AckResult::Code(RESPONSE_NO_ERROR), _) => true,
+        (AckResult::Timeout, Some(AckResult::Code(RESPONSE_NO_ERROR))) => true,
+        (AckResult::Timeout, Some(AckResult::Code(RESPONSE_CHANNEL_IN_WRONG_STATE))) => {
+            idempotent_on_retry
+        }
+        _ => false,
+    }
+}
+
 fn send_ant_cmd(
     transport: &AntUsbTransport,
     parser: &mut AntFrameParser,
     msg_id: u8,
     payload: &[u8],
-) -> anyhow::Result<u8> {
+) -> anyhow::Result<AckResult> {
     let expected_ch = payload.first().copied().unwrap_or(0x00);
     send_ant(transport, msg_id, payload)?;
     let deadline = Instant::now() + Duration::from_millis(600);
@@ -895,7 +1061,7 @@ fn send_ant_cmd(
                             "ANT+ ch={} cmd 0x{:02X} -> resp 0x{:02X}",
                             rx_payload[0], msg_id, code
                         );
-                        return Ok(code);
+                        return Ok(AckResult::Code(code));
                     }
                 }
             }
@@ -904,7 +1070,98 @@ fn send_ant_cmd(
         }
     }
     debug!("ANT+ cmd 0x{:02X} sem ACK explícito em 600ms", msg_id);
-    Ok(0xFF)
+    Ok(AckResult::Timeout)
+}
+
+/// Envia um comando de configuração e repete uma vez se não houver confirmação.
+/// Devolve o resultado final e se ele foi aceito (ver [`ack_accepted`]).
+fn send_ant_cmd_confirmed(
+    transport: &AntUsbTransport,
+    parser: &mut AntFrameParser,
+    name: &str,
+    msg_id: u8,
+    payload: &[u8],
+) -> anyhow::Result<(AckResult, bool)> {
+    let first = send_ant_cmd(transport, parser, msg_id, payload)?;
+    let retry = if first == AckResult::Timeout {
+        warn!("ANT+ {name}: sem confirmação, repetindo o comando...");
+        Some(send_ant_cmd(transport, parser, msg_id, payload)?)
+    } else {
+        None
+    };
+    let last = retry.unwrap_or(first);
+    Ok((last, ack_accepted(msg_id, first, retry)))
+}
+
+/// Comando sem o qual a sessão não funciona: falha encerra a sessão (o laço externo
+/// reabre o dongle com reset).
+fn require_ant_cmd(
+    transport: &AntUsbTransport,
+    parser: &mut AntFrameParser,
+    name: &str,
+    msg_id: u8,
+    payload: &[u8],
+) -> anyhow::Result<AckResult> {
+    let (result, ok) = send_ant_cmd_confirmed(transport, parser, name, msg_id, payload)?;
+    if ok {
+        Ok(result)
+    } else {
+        Err(anyhow::anyhow!(
+            "ANT+ {name} falhou (resposta {result}), reiniciando a sessão..."
+        ))
+    }
+}
+
+/// Comando útil mas dispensável: falha só gera aviso no log.
+fn optional_ant_cmd(
+    transport: &AntUsbTransport,
+    parser: &mut AntFrameParser,
+    name: &str,
+    msg_id: u8,
+    payload: &[u8],
+) -> anyhow::Result<AckResult> {
+    let (result, ok) = send_ant_cmd_confirmed(transport, parser, name, msg_id, payload)?;
+    if !ok {
+        warn!("ANT+ {name} sem sucesso (resposta {result}); seguindo sem ele");
+    }
+    Ok(result)
+}
+
+/// Configura o canal 1 (HRM). Devolve `Ok(false)` se algum comando essencial falhou:
+/// nesse caso a sessão segue sem cinta. Só erro de USB vira `Err`.
+fn configure_hrm_channel(
+    transport: &AntUsbTransport,
+    parser: &mut AntFrameParser,
+    preferred_hrm_device_id: u16,
+) -> anyhow::Result<bool> {
+    let [hdev_lo, hdev_hi] = preferred_hrm_device_id.to_le_bytes();
+    let [hper_lo, hper_hi] = HRM_CHANNEL_PERIOD.to_le_bytes();
+    let steps: [(&str, u8, Vec<u8>); 4] = [
+        ("assign canal HRM", MSG_ASSIGN_CHANNEL, vec![CH_HRM, 0x00, 0x00]),
+        (
+            "channel ID HRM",
+            MSG_SET_CHANNEL_ID,
+            vec![CH_HRM, hdev_lo, hdev_hi, HRM_DEVICE_TYPE, 0x00],
+        ),
+        ("período HRM", MSG_SET_CHANNEL_PERIOD, vec![CH_HRM, hper_lo, hper_hi]),
+        ("frequência HRM", MSG_SET_RF_FREQ, vec![CH_HRM, HRM_RF_FREQ]),
+    ];
+    for (name, msg_id, payload) in steps {
+        let (rc, ok) = send_ant_cmd_confirmed(transport, parser, name, msg_id, &payload)?;
+        if !ok {
+            warn!("ANT+ {name} falhou (resposta {rc}); monitor cardíaco desativado nesta sessão");
+            return Ok(false);
+        }
+    }
+    optional_ant_cmd(transport, parser, "search timeout HRM", MSG_SET_SEARCH_TIMEOUT, &[CH_HRM, 2])?; // 5s HP
+    optional_ant_cmd(
+        transport,
+        parser,
+        "LP search timeout HRM",
+        MSG_SET_LP_SEARCH_TIMEOUT,
+        &[CH_HRM, 0xFF], // infinito em background LP
+    )?;
+    Ok(true)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -956,89 +1213,71 @@ fn run_ant_session(
     let mut net_payload = [0u8; 9];
     net_payload[0] = 0x00;
     net_payload[1..9].copy_from_slice(&ANTPLUS_NETWORK_KEY);
-    let rc_net = send_ant_cmd(transport, &mut parser, MSG_SET_NETWORK_KEY, &net_payload)?;
+    let rc_net = require_ant_cmd(transport, &mut parser, "network key", MSG_SET_NETWORK_KEY, &net_payload)?;
 
-    // 3. Habilita mensagens estendidas para capturar o Device ID real do ThinkRider X2Max
-    let rc_ext = send_ant_cmd(transport, &mut parser, MSG_ENABLE_EXT_RX, &[0x00, 0x01])?;
+    // 3. Mensagens estendidas trazem o Device ID real do rolo; sem elas o rolo ainda funciona.
+    let rc_ext = optional_ant_cmd(transport, &mut parser, "ext RX", MSG_ENABLE_EXT_RX, &[0x00, 0x01])?;
 
     // 4. Configura Canal 0 como Slave RX para Smart Trainer FE-C (Device Type 17)
-    let rc_assign = send_ant_cmd(transport, &mut parser, MSG_ASSIGN_CHANNEL, &[0x00, 0x00, 0x00])?;
-
-    let [dev_lo, dev_hi] = preferred_device_id.to_le_bytes();
-    let rc_id = send_ant_cmd(
+    let rc_assign = require_ant_cmd(
         transport,
         &mut parser,
+        "assign canal FE-C",
+        MSG_ASSIGN_CHANNEL,
+        &[0x00, 0x00, 0x00],
+    )?;
+
+    let [dev_lo, dev_hi] = preferred_device_id.to_le_bytes();
+    let rc_id = require_ant_cmd(
+        transport,
+        &mut parser,
+        "channel ID FE-C",
         MSG_SET_CHANNEL_ID,
         &[0x00, dev_lo, dev_hi, FEC_DEVICE_TYPE, 0x00],
     )?;
 
     let [per_lo, per_hi] = FEC_CHANNEL_PERIOD.to_le_bytes();
-    let rc_per = send_ant_cmd(
+    let rc_per = require_ant_cmd(
         transport,
         &mut parser,
+        "período FE-C",
         MSG_SET_CHANNEL_PERIOD,
         &[0x00, per_lo, per_hi],
     )?;
 
-    let rc_rf = send_ant_cmd(transport, &mut parser, MSG_SET_RF_FREQ, &[0x00, FEC_RF_FREQ])?;
+    let rc_rf = require_ant_cmd(transport, &mut parser, "frequência FE-C", MSG_SET_RF_FREQ, &[0x00, FEC_RF_FREQ])?;
 
     // High-priority e Low-priority search timeout infinitos (0xFF)
-    let _ = send_ant_cmd(transport, &mut parser, MSG_SET_SEARCH_TIMEOUT, &[0x00, 0xFF]);
-    let _ = send_ant_cmd(
+    optional_ant_cmd(transport, &mut parser, "search timeout FE-C", MSG_SET_SEARCH_TIMEOUT, &[0x00, 0xFF])?;
+    optional_ant_cmd(
         transport,
         &mut parser,
+        "LP search timeout FE-C",
         MSG_SET_LP_SEARCH_TIMEOUT,
         &[0x00, 0xFF],
-    );
+    )?;
 
-    let rc_open = send_ant_cmd(transport, &mut parser, MSG_OPEN_CHANNEL, &[CH_FEC])?;
+    let rc_open = require_ant_cmd(transport, &mut parser, "abrir canal FE-C", MSG_OPEN_CHANNEL, &[CH_FEC])?;
     info!(
-        "Canal 0 ANT+ FE-C aberto (acks: net={:02X} ext={:02X} assign={:02X} id={:02X} per={:02X} rf={:02X} open={:02X}) — procurando ThinkRider X2Max...",
+        "Canal 0 ANT+ FE-C aberto (acks: net={} ext={} assign={} id={} per={} rf={} open={}) — procurando ThinkRider X2Max...",
         rc_net, rc_ext, rc_assign, rc_id, rc_per, rc_rf, rc_open
     );
 
-    if rc_open != 0x00 && rc_open != 0xFF {
-        return Err(anyhow::anyhow!(
-            "Falha ao abrir canal ANT+ FE-C (código 0x{:02X}), tentando reiniciar...",
-            rc_open
-        ));
-    }
-
     // 5. Configura Canal 1 como Slave RX para Monitor Cardíaco ANT+ HRM (Device Type 120, ex: Garmin Instinct 2)
     // Usa High-Priority curto (5s) + Low-Priority infinito (0xFF) para nunca interferir no Canal 0 do rolo!
-    let rc_h_assign =
-        send_ant_cmd(transport, &mut parser, MSG_ASSIGN_CHANNEL, &[CH_HRM, 0x00, 0x00])?;
-    let [hdev_lo, hdev_hi] = preferred_hrm_device_id.to_le_bytes();
-    let rc_h_id = send_ant_cmd(
-        transport,
-        &mut parser,
-        MSG_SET_CHANNEL_ID,
-        &[CH_HRM, hdev_lo, hdev_hi, HRM_DEVICE_TYPE, 0x00],
-    )?;
-    let [hper_lo, hper_hi] = HRM_CHANNEL_PERIOD.to_le_bytes();
-    let rc_h_per = send_ant_cmd(
-        transport,
-        &mut parser,
-        MSG_SET_CHANNEL_PERIOD,
-        &[CH_HRM, hper_lo, hper_hi],
-    )?;
-    let rc_h_rf = send_ant_cmd(transport, &mut parser, MSG_SET_RF_FREQ, &[CH_HRM, HRM_RF_FREQ])?;
-    let _ = send_ant_cmd(transport, &mut parser, MSG_SET_SEARCH_TIMEOUT, &[CH_HRM, 2]); // 5s HP
-    let _ = send_ant_cmd(
-        transport,
-        &mut parser,
-        MSG_SET_LP_SEARCH_TIMEOUT,
-        &[CH_HRM, 0xFF], // infinito em background LP
-    );
+    // Falha no HRM não encerra a sessão: o rolo continua funcionando sem a cinta.
+    let hrm_configured = configure_hrm_channel(transport, &mut parser, preferred_hrm_device_id)?;
 
     let mut hrm_channel_open = false;
-    if hrm_enabled_flag.load(Ordering::Relaxed) {
-        let rc_h_open = send_ant_cmd(transport, &mut parser, MSG_OPEN_CHANNEL, &[CH_HRM])?;
-        hrm_channel_open = rc_h_open == 0x00 || rc_h_open == 0xFF;
-        info!(
-            "Canal 1 ANT+ HRM aberto (acks: assign={:02X} id={:02X} per={:02X} rf={:02X} open={:02X}) — procurando sensor cardíaco ANT+...",
-            rc_h_assign, rc_h_id, rc_h_per, rc_h_rf, rc_h_open
-        );
+    if hrm_configured && hrm_enabled_flag.load(Ordering::Relaxed) {
+        let (rc_h_open, ok) =
+            send_ant_cmd_confirmed(transport, &mut parser, "abrir canal HRM", MSG_OPEN_CHANNEL, &[CH_HRM])?;
+        hrm_channel_open = ok;
+        if ok {
+            info!("Canal 1 ANT+ HRM aberto (open={rc_h_open}) — procurando sensor cardíaco ANT+...");
+        } else {
+            warn!("Canal 1 ANT+ HRM não abriu (resposta {rc_h_open}); seguindo só com o rolo");
+        }
     }
 
     let mut trainer_connected = false;
@@ -1058,6 +1297,7 @@ fn run_ant_session(
 
     let mut page19 = Page19Tracker::new(Instant::now());
     let mut latest_speed_kmh: f64 = 0.0;
+    let mut stick_watchdog = StickWatchdog::new(Instant::now());
 
     while !simulator_flag.load(Ordering::Relaxed) {
         if rescan_flag.swap(false, Ordering::Relaxed) {
@@ -1065,9 +1305,10 @@ fn run_ant_session(
             return Ok(());
         }
 
-        // Liga/desliga dinamicamente o Canal 1 (HRM) sem interromper o Canal 0 (rolo)
+        // Liga/desliga dinamicamente o Canal 1 (HRM) sem interromper o Canal 0 (rolo).
+        // Se a configuração do canal 1 falhou nesta sessão, não abre um canal sem configurar.
         let want_hrm = hrm_enabled_flag.load(Ordering::Relaxed);
-        if want_hrm && !hrm_channel_open {
+        if want_hrm && !hrm_channel_open && hrm_configured {
             if let Err(err) = send_ant(transport, MSG_OPEN_CHANNEL, &[CH_HRM]) {
                 debug!("Aviso ao abrir canal ANT+ HRM: {}", err);
             } else {
@@ -1089,7 +1330,11 @@ fn run_ant_session(
         // Leitura não-bloqueante (timeout curto de 35ms para resposta rápida nas trocas de marcha)
         match transport.read(&mut read_buf, Duration::from_millis(35)) {
             Ok(n) if n > 0 => {
-                for (msg_id, payload) in parser.feed(&read_buf[..n]) {
+                let frames = parser.feed(&read_buf[..n]);
+                if !frames.is_empty() {
+                    stick_watchdog.on_frame(Instant::now());
+                }
+                for (msg_id, payload) in frames {
                     // Trata eventos e respostas de canal ANT+ (separados por número do canal!)
                     if msg_id == MSG_CHANNEL_EVENT && payload.len() >= 3 {
                         let ch = payload[0];
@@ -1256,6 +1501,22 @@ fn run_ant_session(
             Ok(_) => {}
             Err(err) => {
                 return Err(anyhow::anyhow!("Erro USB ANT+: {}", err));
+            }
+        }
+
+        // Dongle travado sem erro de USB: sonda e, sem resposta, reabre a sessão.
+        match stick_watchdog.poll(Instant::now()) {
+            StickCheck::Idle => {}
+            StickCheck::SendProbe => {
+                debug!("ANT+ sem frames do dongle há algum tempo — sondando status do canal...");
+                if let Err(err) = send_ant(transport, MSG_REQUEST, &[CH_FEC, MSG_CHANNEL_STATUS]) {
+                    return Err(anyhow::anyhow!("Erro USB ANT+ ao sondar o dongle: {}", err));
+                }
+            }
+            StickCheck::Unresponsive => {
+                return Err(anyhow::anyhow!(
+                    "Dongle ANT+ parou de responder — reabrindo a conexão USB..."
+                ));
             }
         }
 
@@ -1504,7 +1765,6 @@ mod edge_case_tests {
     }
 
     #[test]
-    #[ignore = "bug: sync falso com tamanho grande segura frames válidos até chegarem 259 bytes (fase 3)"]
     fn fake_sync_with_large_length_does_not_delay_valid_frames() {
         // 0xA4 perdido no meio de lixo, com byte de tamanho 0xF0.
         let mut stream = vec![ANT_SYNC, 0xF0, 0x4E];
@@ -1527,6 +1787,123 @@ mod edge_case_tests {
             let frame = encode_ant_frame(msg_id, &payload);
             prop_assert_eq!(AntFrameParser::new().feed(&frame), vec![(msg_id, payload)]);
         }
+    }
+
+    #[test]
+    fn parser_accepts_payload_at_size_limit_and_rejects_above() {
+        let at_limit = encode_ant_frame(0x4E, &[0x11; MAX_ANT_PAYLOAD]);
+        assert_eq!(AntFrameParser::new().feed(&at_limit).len(), 1);
+
+        // Tamanho acima do limite com checksum "certo": mesmo assim não é ANT.
+        let above = encode_ant_frame(0x4E, &[0x11; MAX_ANT_PAYLOAD + 1]);
+        assert!(AntFrameParser::new().feed(&above).is_empty());
+    }
+
+    #[test]
+    fn parser_buffer_stays_bounded_with_garbage() {
+        let mut parser = AntFrameParser::new();
+        for _ in 0..1000 {
+            parser.feed(&[ANT_SYNC, 0xFF, 0x00, 0xA4, 0x30]);
+        }
+        assert!(parser.buf.len() <= MAX_ANT_PAYLOAD + 4, "buf={}", parser.buf.len());
+    }
+
+    // --- Confirmações de comandos (ack_accepted) --------------------------------
+
+    #[test]
+    fn ack_success_and_failure_codes() {
+        use AckResult::*;
+        assert!(ack_accepted(MSG_SET_NETWORK_KEY, Code(0x00), None));
+        assert!(!ack_accepted(MSG_SET_NETWORK_KEY, Code(0x28), None));
+        assert!(!ack_accepted(MSG_SET_RF_FREQ, Timeout, Some(Timeout)));
+        assert!(ack_accepted(MSG_SET_RF_FREQ, Timeout, Some(Code(0x00))));
+    }
+
+    #[test]
+    fn wrong_state_on_first_try_is_a_failure() {
+        // Canal deixado aberto por processo morto: a sessão precisa recomeçar com reset.
+        use AckResult::*;
+        assert!(!ack_accepted(MSG_ASSIGN_CHANNEL, Code(RESPONSE_CHANNEL_IN_WRONG_STATE), None));
+        assert!(!ack_accepted(MSG_OPEN_CHANNEL, Code(RESPONSE_CHANNEL_IN_WRONG_STATE), None));
+    }
+
+    #[test]
+    fn wrong_state_after_timeout_is_accepted_only_for_assign_and_open() {
+        // A confirmação da 1ª tentativa se perdeu, mas o comando foi aplicado.
+        use AckResult::*;
+        let ws = Some(Code(RESPONSE_CHANNEL_IN_WRONG_STATE));
+        assert!(ack_accepted(MSG_ASSIGN_CHANNEL, Timeout, ws));
+        assert!(ack_accepted(MSG_OPEN_CHANNEL, Timeout, ws));
+        assert!(!ack_accepted(MSG_SET_CHANNEL_ID, Timeout, ws));
+        assert!(!ack_accepted(MSG_SET_NETWORK_KEY, Timeout, ws));
+    }
+
+    #[test]
+    fn ack_display_shows_timeout_distinctly() {
+        assert_eq!(AckResult::Code(0x00).to_string(), "00");
+        assert_eq!(AckResult::Code(0x15).to_string(), "15");
+        assert_eq!(AckResult::Timeout.to_string(), "--");
+    }
+
+    // --- StickWatchdog ------------------------------------------------------------
+
+    #[test]
+    fn watchdog_idle_while_frames_arrive() {
+        let t0 = Instant::now();
+        let mut w = StickWatchdog::new(t0);
+        for s in 1..20 {
+            w.on_frame(t0 + Duration::from_secs(s));
+            assert_eq!(w.poll(t0 + Duration::from_secs(s)), StickCheck::Idle);
+        }
+    }
+
+    #[test]
+    fn watchdog_probes_after_silence_and_recovers_on_answer() {
+        let t0 = Instant::now();
+        let mut w = StickWatchdog::new(t0);
+        assert_eq!(w.poll(t0 + Duration::from_millis(4_900)), StickCheck::Idle);
+        assert_eq!(w.poll(t0 + Duration::from_secs(5)), StickCheck::SendProbe);
+        // Enquanto espera a resposta, não manda outra sonda.
+        assert_eq!(w.poll(t0 + Duration::from_millis(5_500)), StickCheck::Idle);
+        // Resposta chegou: volta ao normal.
+        w.on_frame(t0 + Duration::from_millis(5_600));
+        assert_eq!(w.poll(t0 + Duration::from_secs(9)), StickCheck::Idle);
+        assert_eq!(w.poll(t0 + Duration::from_millis(10_600)), StickCheck::SendProbe);
+    }
+
+    #[test]
+    fn watchdog_gives_up_after_two_unanswered_probes() {
+        let t0 = Instant::now();
+        let mut w = StickWatchdog::new(t0);
+        assert_eq!(w.poll(t0 + Duration::from_secs(5)), StickCheck::SendProbe);
+        assert_eq!(w.poll(t0 + Duration::from_secs(6)), StickCheck::SendProbe);
+        assert_eq!(w.poll(t0 + Duration::from_millis(6_500)), StickCheck::Idle);
+        assert_eq!(w.poll(t0 + Duration::from_secs(7)), StickCheck::Unresponsive);
+    }
+
+    #[test]
+    fn watchdog_searching_silence_with_answered_probes_never_gives_up() {
+        // Canal procurando o rolo: o dongle fica quieto, mas responde às sondas.
+        let t0 = Instant::now();
+        let mut w = StickWatchdog::new(t0);
+        let mut t = t0;
+        for _ in 0..50 {
+            t += Duration::from_millis(500);
+            match w.poll(t) {
+                StickCheck::SendProbe => w.on_frame(t + Duration::from_millis(20)),
+                StickCheck::Unresponsive => panic!("desistiu com o dongle respondendo"),
+                StickCheck::Idle => {}
+            }
+        }
+    }
+
+    // --- Espera entre tentativas --------------------------------------------------
+
+    #[test]
+    fn retry_delay_first_retry_is_fast_then_backs_off_to_cap() {
+        let secs: Vec<u64> = (0..7).map(|n| ant_retry_delay(n).as_secs()).collect();
+        assert_eq!(secs, vec![2, 2, 4, 8, 10, 10, 10]);
+        assert_eq!(ant_retry_delay(u32::MAX).as_secs(), 10);
     }
 
     // --- Device ID da extensão ------------------------------------------------
@@ -1607,7 +1984,6 @@ mod edge_case_tests {
     }
 
     #[test]
-    #[ignore = "bug: depois de zerar, o mesmo pacote congelado volta a contar como mudança (fase 3)"]
     fn tracker_stays_zero_while_buffer_remains_frozen() {
         let t0 = Instant::now();
         let mut t = Page19Tracker::new(t0);
@@ -1619,6 +1995,27 @@ mod edge_case_tests {
         }
         // Volta a pedalar: o contador de eventos muda e os valores reaparecem.
         assert_eq!(t.update(decode_fec_page19(&page19(10, 80, 150)), t0 + Duration::from_secs(13)), (150, 80));
+    }
+
+    #[test]
+    fn tracker_invalid_fields_while_frozen_do_not_unfreeze() {
+        let t0 = Instant::now();
+        let mut t = Page19Tracker::new(t0);
+        t.update(decode_fec_page19(&page19(4, 80, 190)), t0);
+        assert_eq!(t.update(decode_fec_page19(&page19(4, 80, 190)), t0 + Duration::from_millis(5_100)), (0, 0));
+        let mut invalid = page19(4, 0xFF, 0);
+        invalid[5] = 0xFF;
+        invalid[6] = 0x0F;
+        assert_eq!(t.update(decode_fec_page19(&invalid), t0 + Duration::from_secs(6)), (0, 0));
+    }
+
+    #[test]
+    fn tracker_value_change_with_same_event_count_unfreezes() {
+        let t0 = Instant::now();
+        let mut t = Page19Tracker::new(t0);
+        t.update(decode_fec_page19(&page19(4, 80, 190)), t0);
+        t.update(decode_fec_page19(&page19(4, 80, 190)), t0 + Duration::from_millis(5_100));
+        assert_eq!(t.update(decode_fec_page19(&page19(4, 82, 195)), t0 + Duration::from_secs(6)), (195, 82));
     }
 
     #[test]

@@ -285,6 +285,9 @@ impl LibUsb0Device {
 
 impl Drop for LibUsb0Device {
     fn drop(&mut self) {
+        // Depois de `usb_reset` o handle deixa de funcionar (o dispositivo re-enumera), mas a
+        // memória dele só é liberada por `usb_close`. `usb_release_interface` num handle assim
+        // só devolve erro (ignorado); `usb_close` continua obrigatório para não vazar o handle.
         unsafe {
             let _ = (self.api.usb_release_interface)(self.handle, self.iface);
             let _ = (self.api.usb_close)(self.handle);
