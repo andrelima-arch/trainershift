@@ -570,23 +570,22 @@ fn decode_button_press(data: &[u8]) -> Option<(bool, bool)> {
             }
             Some((plus, minus))
         }
-        // Zwift Play / Click V2 (0x23 bitmask): bits de shift up / down
+        // Zwift Play / Ride / Click V2 (0x23): campo 1 = máscara de 32 bits invertida
+        // (bit em zero = apertado). O Play com firmware novo repassa os dois lados por
+        // um só controle. Convenção do Zwift: trocas da esquerda descem, da direita sobem.
         0x23 => {
             let mut pos = 0;
-            while pos < body.len() {
-                let tag = decode_varint(body, &mut pos)?;
-                let field = tag >> 3;
-                let wire = tag & 0x07;
-                if field == 1 && wire == 0 {
-                    let mask = decode_varint(body, &mut pos)?;
-                    // Bitmask invertida (0 = pressionado em algumas revisões, tratado com segurança nos bits de shift)
-                    let shift_up = (mask & (1 << 8)) == 0 && mask != 0;
-                    let shift_down = (mask & (1 << 9)) == 0 && mask != 0;
-                    return Some((shift_up, shift_down));
-                }
-                break;
+            if decode_varint(body, &mut pos)? != 0x08 {
+                return None;
             }
-            None
+            let mask = u32::try_from(decode_varint(body, &mut pos)?).ok()?;
+            let pressed = !mask;
+            if pressed == u32::MAX {
+                return None; // máscara 0 = "tudo apertado": lixo
+            }
+            const LEFT_SHIFT: u32 = 0x0100 | 0x0200;
+            const RIGHT_SHIFT: u32 = 0x1000 | 0x2000;
+            Some((pressed & RIGHT_SHIFT != 0, pressed & LEFT_SHIFT != 0))
         }
         _ => None,
     }
@@ -722,23 +721,28 @@ mod real_capture_tests {
         assert_eq!(decode_button_press(&[]), None);
     }
 
-    /// Comportamento atual: o botão do controle esquerdo sobe marcha.
-    /// A fase 3 (parte 3g) troca isso pela convenção do Zwift (esquerdo desce).
     #[test]
-    fn current_behavior_left_shift_goes_up() {
-        assert_eq!(decode_button_press(PLAY_LEFT_SHIFT), Some((true, false)));
-    }
-
-    #[test]
-    #[ignore = "bug: Play esquerdo só sobe marcha; deveria descer, como no Zwift (fase 3, parte 3g)"]
     fn left_controller_shift_goes_down() {
         assert_eq!(decode_button_press(PLAY_LEFT_SHIFT), Some((false, true)));
     }
 
+    /// Captura de 2026-12-15: troca do direito (0x1000) e Y (0x40) chegaram pelo
+    /// mesmo controle que manda a troca do esquerdo.
     #[test]
-    #[ignore = "bug: bits do controle direito (0x1000/0x2000) são ignorados (fase 3, parte 3g)"]
     fn right_controller_shift_goes_up() {
         assert_eq!(decode_button_press(&play_with_bit_pressed(0x1000)), Some((true, false)));
+        assert_eq!(decode_button_press(&play_with_bit_pressed(0x2000)), Some((true, false)));
+        assert_eq!(decode_button_press(&play_with_bit_pressed(0x0200)), Some((false, true)));
+        assert_eq!(decode_button_press(&play_with_bit_pressed(0x0040)), Some((false, false)));
+    }
+
+    #[test]
+    fn malformed_play_masks_are_rejected() {
+        assert_eq!(decode_button_press(&[0x23, 0x08, 0x00]), None);
+        let mut big = vec![0x23, 0x08];
+        crate::zwift_proto::encode_varint(1u64 << 33, &mut big);
+        assert_eq!(decode_button_press(&big), None);
+        assert_eq!(decode_button_press(&[0x23, 0x10, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F]), None);
     }
 
     #[test]
