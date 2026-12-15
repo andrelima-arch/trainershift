@@ -895,8 +895,11 @@ mod tests {
 
         // Verify event reached bridge
         let mut got_gear_event = false;
-        while let Ok(ev) = tokio::time::timeout(std::time::Duration::from_millis(200), ev_rx.recv()).await {
-            if let Some(DirConEvent::ZwiftCommand { cmd, .. }) = ev {
+        // `Ok(None)` (canal fechado) encerra o laço; antes ele girava sem parar.
+        while let Ok(Some(ev)) =
+            tokio::time::timeout(std::time::Duration::from_millis(200), ev_rx.recv()).await
+        {
+            if let DirConEvent::ZwiftCommand { cmd, .. } = ev {
                 if cmd.physical.and_then(|p| p.gear_ratio_x10000) == Some(22200) {
                     got_gear_event = true;
                     break;
@@ -904,5 +907,312 @@ mod tests {
             }
         }
         assert!(got_gear_event);
+    }
+}
+
+/// Casos de limite do servidor DirCon (fase 1 do plano de melhorias).
+///
+/// Toda leitura tem timeout: uma regressão faz o teste falhar em vez de travar a suíte.
+#[cfg(test)]
+mod edge_case_tests {
+    use super::*;
+
+    const IO_TIMEOUT: Duration = Duration::from_secs(2);
+
+    struct TestClient {
+        _handle: DirConHandle,
+        stream: TcpStream,
+        events: mpsc::UnboundedReceiver<DirConEvent>,
+        telemetry: broadcast::Sender<TelemetryFrame>,
+    }
+
+    async fn connect() -> TestClient {
+        let (ev_tx, events) = mpsc::unbounded_channel();
+        let (telemetry, _) = broadcast::channel(16);
+        let handle = start_dircon_server("KICKR CORE TEST".into(), ev_tx, telemetry.clone(), false)
+            .await
+            .expect("servidor inicia");
+        let stream = tokio::time::timeout(IO_TIMEOUT, TcpStream::connect(("127.0.0.1", handle.port)))
+            .await
+            .expect("timeout ao conectar")
+            .expect("conecta");
+        TestClient { _handle: handle, stream, events, telemetry }
+    }
+
+    /// Lê um pacote completo: `(header, payload)`.
+    async fn read_packet(stream: &mut TcpStream) -> ([u8; 6], Vec<u8>) {
+        let mut hdr = [0u8; 6];
+        tokio::time::timeout(IO_TIMEOUT, stream.read_exact(&mut hdr))
+            .await
+            .expect("timeout lendo header")
+            .expect("lê header");
+        let len = u16::from_be_bytes([hdr[4], hdr[5]]) as usize;
+        let mut body = vec![0u8; len];
+        tokio::time::timeout(IO_TIMEOUT, stream.read_exact(&mut body))
+            .await
+            .expect("timeout lendo payload")
+            .expect("lê payload");
+        (hdr, body)
+    }
+
+    /// Lê pacotes até achar um com `msg_id`, descartando os outros (ex.: notificações).
+    async fn read_until(stream: &mut TcpStream, msg_id: u8) -> ([u8; 6], Vec<u8>) {
+        for _ in 0..16 {
+            let pkt = read_packet(stream).await;
+            if pkt.0[1] == msg_id {
+                return pkt;
+            }
+        }
+        panic!("msg 0x{msg_id:02X} não chegou");
+    }
+
+    /// Espera o servidor fechar a conexão (EOF ou reset).
+    async fn assert_closed_by_server(stream: &mut TcpStream) {
+        let mut buf = [0u8; 64];
+        loop {
+            match tokio::time::timeout(IO_TIMEOUT, stream.read(&mut buf)).await {
+                Ok(Ok(0)) | Ok(Err(_)) => return,
+                Ok(Ok(_)) => continue,
+                Err(_) => panic!("servidor não fechou a conexão"),
+            }
+        }
+    }
+
+    async fn next_event<F: Fn(&DirConEvent) -> bool>(
+        events: &mut mpsc::UnboundedReceiver<DirConEvent>,
+        pred: F,
+    ) -> Option<DirConEvent> {
+        let deadline = tokio::time::Instant::now() + IO_TIMEOUT;
+        loop {
+            match tokio::time::timeout_at(deadline, events.recv()).await {
+                Ok(Some(ev)) if pred(&ev) => return Some(ev),
+                Ok(Some(_)) => continue,
+                Ok(None) | Err(_) => return None,
+            }
+        }
+    }
+
+    fn write_char(seq: u8, char_uuid: Uuid, value: &[u8]) -> Vec<u8> {
+        let mut payload = char_uuid.as_bytes().to_vec();
+        payload.extend_from_slice(value);
+        build_packet(MSG_WRITE_CHARACTERISTIC, seq, 0, &payload)
+    }
+
+    fn enable_notify(seq: u8, char_uuid: Uuid) -> Vec<u8> {
+        let mut payload = char_uuid.as_bytes().to_vec();
+        payload.push(1);
+        build_packet(MSG_ENABLE_NOTIFICATIONS, seq, 0, &payload)
+    }
+
+    // --- Framing ------------------------------------------------------------
+
+    #[test]
+    fn build_packet_header_layout() {
+        let pkt = build_packet(MSG_READ_CHARACTERISTIC, 7, RESP_SUCCESS, &[0xAA, 0xBB, 0xCC]);
+        assert_eq!(pkt, vec![DIRCON_VERSION, MSG_READ_CHARACTERISTIC, 7, 0, 0x00, 0x03, 0xAA, 0xBB, 0xCC]);
+    }
+
+    #[tokio::test]
+    async fn two_messages_in_one_write_get_two_responses_in_order() {
+        let mut c = connect().await;
+        let mut both = build_packet(MSG_DISCOVER_SERVICES, 1, 0, &[]);
+        both.extend(build_packet(MSG_DISCOVER_SERVICES, 2, 0, &[]));
+        c.stream.write_all(&both).await.unwrap();
+        let (h1, _) = read_packet(&mut c.stream).await;
+        let (h2, _) = read_packet(&mut c.stream).await;
+        assert_eq!((h1[1], h1[2]), (MSG_DISCOVER_SERVICES, 1));
+        assert_eq!((h2[1], h2[2]), (MSG_DISCOVER_SERVICES, 2));
+    }
+
+    #[tokio::test]
+    async fn message_split_byte_by_byte_is_reassembled() {
+        let mut c = connect().await;
+        let pkt = build_packet(MSG_DISCOVER_CHARACTERISTICS, 9, 0, SVC_FTMS.as_bytes());
+        for b in pkt {
+            c.stream.write_all(&[b]).await.unwrap();
+            c.stream.flush().await.unwrap();
+            tokio::task::yield_now().await;
+        }
+        let (hdr, body) = read_packet(&mut c.stream).await;
+        assert_eq!((hdr[1], hdr[2], hdr[3]), (MSG_DISCOVER_CHARACTERISTICS, 9, RESP_SUCCESS));
+        assert_eq!(&body[..16], SVC_FTMS.as_bytes());
+    }
+
+    #[tokio::test]
+    async fn wrong_version_closes_connection_and_reports_disconnect() {
+        let mut c = connect().await;
+        let mut pkt = build_packet(MSG_DISCOVER_SERVICES, 1, 0, &[]);
+        pkt[0] = 0x02;
+        c.stream.write_all(&pkt).await.unwrap();
+        assert_closed_by_server(&mut c.stream).await;
+        assert!(
+            next_event(&mut c.events, |e| matches!(e, DirConEvent::ClientDisconnected { .. })).await.is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn oversized_length_closes_connection() {
+        let mut c = connect().await;
+        let mut hdr = build_packet(MSG_WRITE_CHARACTERISTIC, 1, 0, &[]);
+        hdr[4..6].copy_from_slice(&4097u16.to_be_bytes());
+        c.stream.write_all(&hdr).await.unwrap();
+        assert_closed_by_server(&mut c.stream).await;
+    }
+
+    #[tokio::test]
+    async fn unknown_opcode_is_answered_and_connection_stays_open() {
+        let mut c = connect().await;
+        c.stream.write_all(&build_packet(0x7F, 3, 0, &[1, 2, 3])).await.unwrap();
+        let (hdr, body) = read_packet(&mut c.stream).await;
+        assert_eq!((hdr[1], hdr[2], hdr[3]), (0x7F, 3, RESP_UNKNOWN_MSG));
+        assert!(body.is_empty());
+
+        c.stream.write_all(&build_packet(MSG_DISCOVER_SERVICES, 4, 0, &[])).await.unwrap();
+        let (hdr, _) = read_packet(&mut c.stream).await;
+        assert_eq!((hdr[1], hdr[2]), (MSG_DISCOVER_SERVICES, 4));
+    }
+
+    #[tokio::test]
+    async fn short_uuid_payloads_get_error_codes_not_panics() {
+        let mut c = connect().await;
+        let cases = [
+            (MSG_DISCOVER_CHARACTERISTICS, RESP_SERVICE_NOT_FOUND),
+            (MSG_READ_CHARACTERISTIC, RESP_CHAR_NOT_FOUND),
+            (MSG_WRITE_CHARACTERISTIC, RESP_CHAR_NOT_FOUND),
+            (MSG_ENABLE_NOTIFICATIONS, RESP_CHAR_NOT_FOUND),
+        ];
+        for (seq, (msg, expected)) in cases.into_iter().enumerate() {
+            // 15 bytes: um a menos que o UUID (e dois a menos que o enable notifications).
+            c.stream.write_all(&build_packet(msg, seq as u8, 0, &[0u8; 15])).await.unwrap();
+            let (hdr, _) = read_packet(&mut c.stream).await;
+            assert_eq!((hdr[1], hdr[3]), (msg, expected), "msg 0x{msg:02X}");
+        }
+        // Enable notifications com UUID completo mas sem o byte de flag (16 bytes).
+        c.stream
+            .write_all(&build_packet(MSG_ENABLE_NOTIFICATIONS, 9, 0, CHAR_INDOOR_BIKE_DATA.as_bytes()))
+            .await
+            .unwrap();
+        let (hdr, _) = read_packet(&mut c.stream).await;
+        assert_eq!(hdr[3], RESP_CHAR_NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn unknown_characteristic_is_rejected() {
+        let mut c = connect().await;
+        let bogus = Uuid::from_u128(0xDEAD_BEEF);
+        c.stream.write_all(&write_char(1, bogus, &[0x01])).await.unwrap();
+        let (hdr, body) = read_packet(&mut c.stream).await;
+        assert_eq!(hdr[3], RESP_CHAR_NOT_FOUND);
+        assert_eq!(body, bogus.as_bytes());
+    }
+
+    // --- Ciclo de vida ------------------------------------------------------
+
+    #[tokio::test]
+    async fn client_close_reports_disconnect_with_same_id() {
+        let mut c = connect().await;
+        let Some(DirConEvent::ClientConnected { client_id, .. }) =
+            next_event(&mut c.events, |e| matches!(e, DirConEvent::ClientConnected { .. })).await
+        else {
+            panic!("sem ClientConnected");
+        };
+        drop(c.stream);
+        let ev = next_event(&mut c.events, |e| matches!(e, DirConEvent::ClientDisconnected { .. })).await;
+        assert!(matches!(ev, Some(DirConEvent::ClientDisconnected { client_id: id }) if id == client_id));
+    }
+
+    #[tokio::test]
+    async fn two_clients_get_distinct_ids() {
+        let mut c = connect().await;
+        let port = c._handle.port;
+        let _second = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            if let Some(DirConEvent::ClientConnected { client_id, .. }) =
+                next_event(&mut c.events, |e| matches!(e, DirConEvent::ClientConnected { .. })).await
+            {
+                ids.push(client_id);
+            }
+        }
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+    }
+
+    #[tokio::test]
+    #[ignore = "bug: pânico no handler (protobuf com tamanho enorme) não emite ClientDisconnected (fase 2)"]
+    async fn malformed_zwift_command_does_not_leave_a_ghost_client() {
+        let mut c = connect().await;
+        let mut value = vec![zwift_proto::OPCODE_HUB_COMMAND, 0x2A];
+        value.extend_from_slice(&[0xFF; 9]);
+        value.push(0x01);
+        c.stream.write_all(&write_char(1, CHAR_ZWIFT_SYNC_RX, &value)).await.unwrap();
+        // O servidor pode responder ou fechar; o que importa é o estado do bridge ficar certo.
+        drop(c.stream);
+        assert!(
+            next_event(&mut c.events, |e| matches!(e, DirConEvent::ClientDisconnected { .. })).await.is_some(),
+            "cliente fantasma: ClientDisconnected nunca chegou"
+        );
+    }
+
+    // --- FTMS e telemetria ----------------------------------------------------
+
+    #[tokio::test]
+    async fn ftms_simulation_write_emits_event_and_success_indication() {
+        let mut c = connect().await;
+        let sim = [0x11, 0x00, 0x00, 0xC2, 0x01, 40, 51];
+        c.stream.write_all(&write_char(5, CHAR_FTMS_CONTROL_POINT, &sim)).await.unwrap();
+        let (ack, _) = read_until(&mut c.stream, MSG_WRITE_CHARACTERISTIC).await;
+        assert_eq!(ack[3], RESP_SUCCESS);
+        let (_, ind) = read_until(&mut c.stream, MSG_UNSOLICITED_NOTIFICATION).await;
+        assert_eq!(&ind[..16], CHAR_FTMS_CONTROL_POINT.as_bytes());
+        assert_eq!(&ind[16..], &[0x80, 0x11, 0x01]);
+        let ev = next_event(&mut c.events, |e| matches!(e, DirConEvent::FtmsSimulation { .. })).await;
+        assert!(matches!(ev, Some(DirConEvent::FtmsSimulation { grade_pct, .. }) if (grade_pct - 4.5).abs() < 1e-9));
+    }
+
+    #[tokio::test]
+    async fn ftms_unsupported_opcode_gets_not_supported_indication() {
+        let mut c = connect().await;
+        c.stream.write_all(&write_char(5, CHAR_FTMS_CONTROL_POINT, &[0x05, 0x64, 0x00])).await.unwrap();
+        let (_, ind) = read_until(&mut c.stream, MSG_UNSOLICITED_NOTIFICATION).await;
+        assert_eq!(&ind[16..], &[0x80, 0x05, 0x02]);
+    }
+
+    /// Assina `char_uuid` e manda frames de telemetria até chegar uma notificação dela.
+    async fn first_notification(c: &mut TestClient, char_uuid: Uuid, frame: TelemetryFrame) -> Vec<u8> {
+        c.stream.write_all(&enable_notify(1, char_uuid)).await.unwrap();
+        read_until(&mut c.stream, MSG_ENABLE_NOTIFICATIONS).await;
+        for _ in 0..20 {
+            let _ = c.telemetry.send(frame.clone());
+            let mut hdr = [0u8; 6];
+            if let Ok(Ok(_)) =
+                tokio::time::timeout(Duration::from_millis(100), c.stream.read_exact(&mut hdr)).await
+            {
+                let len = u16::from_be_bytes([hdr[4], hdr[5]]) as usize;
+                let mut body = vec![0u8; len];
+                c.stream.read_exact(&mut body).await.unwrap();
+                if hdr[1] == MSG_UNSOLICITED_NOTIFICATION && &body[..16] == char_uuid.as_bytes() {
+                    return body[16..].to_vec();
+                }
+            }
+        }
+        panic!("notificação de {char_uuid} não chegou");
+    }
+
+    #[tokio::test]
+    async fn telemetry_reaches_subscribed_indoor_bike_data() {
+        let mut c = connect().await;
+        let frame = TelemetryFrame { power_watts: 250, cadence_rpm: 90, speed_kmh: 33.3, ..Default::default() };
+        let value = first_notification(&mut c, CHAR_INDOOR_BIKE_DATA, frame).await;
+        assert_eq!(value, encode_indoor_bike_data(33.3, 90.0, 250));
+    }
+
+    #[tokio::test]
+    #[ignore = "bug: potência acima de 32767 W vira negativa com `as i16` (fase 2)"]
+    async fn power_above_i16_range_is_clamped_not_wrapped() {
+        let mut c = connect().await;
+        let frame = TelemetryFrame { power_watts: 40_000, ..Default::default() };
+        let value = first_notification(&mut c, CHAR_INDOOR_BIKE_DATA, frame).await;
+        assert_eq!(i16::from_le_bytes([value[6], value[7]]), i16::MAX);
     }
 }

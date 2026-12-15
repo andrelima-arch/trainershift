@@ -1,24 +1,8 @@
-mod ant_fec;
-mod ble_shifter;
-#[cfg(target_os = "windows")]
-mod bonjour_win;
-mod bridge;
-mod config;
-mod desktop;
-mod dircon;
-mod ftms;
-#[cfg(target_os = "windows")]
-mod libusb0_win;
-mod physics;
-mod session_log;
-mod tui;
-mod web;
-mod zwift_proto;
-
-use crate::bridge::Bridge;
-use crate::config::AppConfig;
-use crate::tui::TuiLogBuffer;
+use zwift_ant::bridge::Bridge;
+use zwift_ant::config::AppConfig;
+use zwift_ant::tui::TuiLogBuffer;
 use tracing::{error, info};
+use zwift_ant::{desktop, tui, web};
 use tracing_subscriber::EnvFilter;
 
 fn main() -> anyhow::Result<()> {

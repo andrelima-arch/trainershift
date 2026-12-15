@@ -401,6 +401,95 @@ pub fn decode_ant_hrm_page(data: &[u8]) -> Option<(u8, u8)> {
     Some((bpm, beat_count))
 }
 
+/// Device Number da extensão "flagged" de uma mensagem de dados ANT+
+/// (`[canal, 8 bytes de dados, flag, dev_lo, dev_hi, dev_type, trans_type]`).
+/// Devolve `None` sem extensão, com flag sem o bit 0x80 ou com ID 0 (curinga).
+pub fn extended_device_id(payload: &[u8]) -> Option<u16> {
+    if payload.len() >= 14 && (payload[9] & 0x80) != 0 {
+        let id = u16::from_le_bytes([payload[10], payload[11]]);
+        (id != 0).then_some(id)
+    } else {
+        None
+    }
+}
+
+/// Página FE-C 0x10 (General FE Data): velocidade instantânea em km/h.
+/// `None` quando o rolo marca o campo como inválido (`0xFFFF`).
+pub fn decode_fec_page10_speed_kmh(data: &[u8; 8]) -> Option<f64> {
+    let speed_raw = u16::from_le_bytes([data[4], data[5]]);
+    // 0.001 m/s -> km/h (* 3.6 / 1000)
+    (speed_raw != 0xFFFF).then(|| (speed_raw as f64) * 0.0036)
+}
+
+/// Campos da página FE-C 0x19 (Specific Trainer Data).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FecPage19 {
+    pub event_count: u8,
+    /// `None` quando o rolo marca a cadência como inválida (`0xFF`).
+    pub cadence_rpm: Option<u8>,
+    /// `None` quando o rolo marca a potência como inválida (`0x0FFF`).
+    pub power_watts: Option<u16>,
+}
+
+pub fn decode_fec_page19(data: &[u8; 8]) -> FecPage19 {
+    let power_raw = (data[5] as u16) | (((data[6] & 0x0F) as u16) << 8);
+    FecPage19 {
+        event_count: data[1],
+        cadence_rpm: (data[2] != 0xFF).then_some(data[2]),
+        power_watts: (power_raw != 0x0FFF).then_some(power_raw),
+    }
+}
+
+/// Mantém a última potência/cadência válidas da página 0x19 e zera os valores quando
+/// o rolo repete o mesmo pacote por mais de 5 s (buffer congelado depois que o ciclista para).
+#[derive(Debug, Clone)]
+pub struct Page19Tracker {
+    last_event_count: Option<u8>,
+    last_change: Instant,
+    power_watts: u16,
+    cadence_rpm: u8,
+}
+
+impl Page19Tracker {
+    pub const STALE_AFTER: Duration = Duration::from_secs(5);
+
+    pub fn new(now: Instant) -> Self {
+        Self {
+            last_event_count: None,
+            last_change: now,
+            power_watts: 0,
+            cadence_rpm: 0,
+        }
+    }
+
+    /// Aplica um pacote e devolve `(potência, cadência)` a reportar.
+    pub fn update(&mut self, page: FecPage19, now: Instant) -> (u16, u8) {
+        // Lê sempre os valores válidos do pacote (nunca ignora atualizações)
+        let pkt_cad = page.cadence_rpm.unwrap_or(self.cadence_rpm);
+        let pkt_pow = page.power_watts.unwrap_or(self.power_watts);
+
+        let progressed = self.last_event_count != Some(page.event_count)
+            || pkt_pow != self.power_watts
+            || pkt_cad != self.cadence_rpm;
+        if progressed {
+            self.last_event_count = Some(page.event_count);
+            self.last_change = now;
+            self.power_watts = pkt_pow;
+            self.cadence_rpm = pkt_cad;
+        } else if now.duration_since(self.last_change) > Self::STALE_AFTER {
+            // Proteção contra buffer congelado quando o ciclista para de pedalar
+            self.power_watts = 0;
+            self.cadence_rpm = 0;
+        }
+        (self.power_watts, self.cadence_rpm)
+    }
+
+    /// Chamado quando o sinal do rolo é perdido: o próximo pacote conta como novo.
+    pub fn forget_event_count(&mut self) {
+        self.last_event_count = None;
+    }
+}
+
 /// Decodificador incremental de frames ANT+ vindos do USB bulk IN.
 struct AntFrameParser {
     buf: Vec<u8>,
@@ -967,11 +1056,8 @@ fn run_ant_session(
     // Estado da fila TX de 1 pacote em voo (Canal 0 FE-C, respeita o slot de 4 Hz / 250 ms do ANT+)
     let mut tx_sched = FecTxScheduler::new(Instant::now());
 
-    let mut latest_power: u16 = 0;
-    let mut latest_cadence: u8 = 0;
+    let mut page19 = Page19Tracker::new(Instant::now());
     let mut latest_speed_kmh: f64 = 0.0;
-    let mut last_page19_event_count: Option<u8> = None;
-    let mut last_page19_change = Instant::now();
 
     while !simulator_flag.load(Ordering::Relaxed) {
         if rescan_flag.swap(false, Ordering::Relaxed) {
@@ -1078,9 +1164,8 @@ fn run_ant_session(
                             last_rx_time = Instant::now();
 
                             // Extrai Device ID da extensão se presente (flag bit 7 = 0x80)
-                            if payload.len() >= 14 && (payload[9] & 0x80) != 0 {
-                                let id = u16::from_le_bytes([payload[10], payload[11]]);
-                                if id != 0 && id != trainer_device_id {
+                            if let Some(id) = extended_device_id(&payload) {
+                                if id != trainer_device_id {
                                     trainer_device_id = id;
                                     if trainer_connected {
                                         let _ = event_tx.send(AntEvent::TrainerConnected {
@@ -1100,50 +1185,24 @@ fn run_ant_session(
                                 });
                             }
 
-                            let page = data[0];
-                            match page {
+                            // `data` sempre tem 8 bytes (payload.len() >= 9 acima).
+                            let Ok(page) = <&[u8; 8]>::try_from(data) else {
+                                continue;
+                            };
+                            match page[0] {
                                 // Page 0x10 (16): General FE Data
                                 0x10 => {
-                                    let speed_raw = u16::from_le_bytes([data[4], data[5]]);
-                                    if speed_raw != 0xFFFF {
-                                        // 0.001 m/s -> km/h (* 3.6 / 1000)
-                                        latest_speed_kmh = (speed_raw as f64) * 0.0036;
+                                    if let Some(kmh) = decode_fec_page10_speed_kmh(page) {
+                                        latest_speed_kmh = kmh;
                                     }
                                 }
                                 // Page 0x19 (25): Specific Trainer / Stationary Bike Data
                                 0x19 => {
-                                    let ev_count = data[1];
-                                    let now = Instant::now();
-                                    // Lê sempre os valores válidos do pacote (nunca ignora atualizações)
-                                    let mut pkt_cad = latest_cadence;
-                                    if data[2] != 0xFF {
-                                        pkt_cad = data[2];
-                                    }
-                                    let mut pkt_pow = latest_power;
-                                    let power_raw =
-                                        (data[5] as u16) | (((data[6] & 0x0F) as u16) << 8);
-                                    if power_raw != 0x0FFF {
-                                        pkt_pow = power_raw;
-                                    }
-
-                                    let progressed = last_page19_event_count != Some(ev_count)
-                                        || pkt_pow != latest_power
-                                        || pkt_cad != latest_cadence;
-                                    if progressed {
-                                        last_page19_event_count = Some(ev_count);
-                                        last_page19_change = now;
-                                        latest_power = pkt_pow;
-                                        latest_cadence = pkt_cad;
-                                    } else if now.duration_since(last_page19_change)
-                                        > Duration::from_secs(5)
-                                    {
-                                        // Proteção contra buffer congelado quando o ciclista para de pedalar
-                                        latest_power = 0;
-                                        latest_cadence = 0;
-                                    }
+                                    let (power_watts, cadence_rpm) =
+                                        page19.update(decode_fec_page19(page), Instant::now());
                                     let _ = event_tx.send(AntEvent::Telemetry {
-                                        power_watts: latest_power,
-                                        cadence_rpm: latest_cadence,
+                                        power_watts,
+                                        cadence_rpm,
                                         speed_kmh: latest_speed_kmh,
                                     });
                                 }
@@ -1153,9 +1212,8 @@ fn run_ant_session(
                             let now = Instant::now();
                             last_hrm_rx_time = now;
 
-                            if payload.len() >= 14 && (payload[9] & 0x80) != 0 {
-                                let id = u16::from_le_bytes([payload[10], payload[11]]);
-                                if id != 0 && id != hrm_device_id {
+                            if let Some(id) = extended_device_id(&payload) {
+                                if id != hrm_device_id {
                                     hrm_device_id = id;
                                     if hrm_connected {
                                         let _ = event_tx.send(AntEvent::HrmConnected {
@@ -1205,7 +1263,7 @@ fn run_ant_session(
         if trainer_connected && last_rx_time.elapsed() > Duration::from_secs(6) {
             trainer_connected = false;
             tx_sched.clear_in_flight();
-            last_page19_event_count = None;
+            page19.forget_event_count();
             warn!("Sinal do rolo ANT+ perdido (timeout 6s)");
             let _ = event_tx.send(AntEvent::TrainerDisconnected);
         }
@@ -1390,5 +1448,196 @@ mod tests {
 
         cmd.grade_pct = 8.0; // grade muda, mas basic_resistance_pct continua 40.0
         assert!(sched.select_next(cmd, t).is_none());
+    }
+}
+
+/// Casos de limite do ANT+ FE-C (fase 1 do plano de melhorias).
+#[cfg(test)]
+mod edge_case_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn page19(event_count: u8, cadence: u8, power: u16) -> [u8; 8] {
+        [0x19, event_count, cadence, 0x00, 0x00, (power & 0xFF) as u8, ((power >> 8) & 0x0F) as u8 | 0x30, 0x00]
+    }
+
+    // --- Parser de frames ---------------------------------------------------
+
+    #[test]
+    fn parser_resyncs_after_garbage_and_bad_checksum() {
+        let good = encode_ant_frame(0x4E, &[0x00, 1, 2, 3, 4, 5, 6, 7, 8]);
+        let mut bad = good.clone();
+        *bad.last_mut().unwrap() ^= 0xFF;
+
+        let mut stream = vec![0x00, 0x13, 0x37];
+        stream.extend(&bad);
+        stream.extend(&good);
+
+        let mut parser = AntFrameParser::new();
+        let frames = parser.feed(&stream);
+        assert_eq!(frames, vec![(0x4E, good[3..good.len() - 1].to_vec())]);
+    }
+
+    #[test]
+    fn parser_reassembles_frame_split_across_reads() {
+        let frame = encode_ant_frame(0x40, &[0x00, 0x01, 0x07]);
+        let mut parser = AntFrameParser::new();
+        for &b in &frame[..frame.len() - 1] {
+            assert!(parser.feed(&[b]).is_empty());
+        }
+        assert_eq!(parser.feed(&frame[frame.len() - 1..]), vec![(0x40, vec![0x00, 0x01, 0x07])]);
+    }
+
+    #[test]
+    fn parser_returns_two_frames_from_one_read() {
+        let mut both = encode_ant_frame(0x4E, &[0x00; 9]);
+        both.extend(encode_ant_frame(0x40, &[0x01, 0x01, 0x05]));
+        let frames = AntFrameParser::new().feed(&both);
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[1].0, 0x40);
+    }
+
+    #[test]
+    fn parser_accepts_zero_length_payload() {
+        let frame = encode_ant_frame(0x4A, &[]);
+        assert_eq!(AntFrameParser::new().feed(&frame), vec![(0x4A, vec![])]);
+    }
+
+    #[test]
+    #[ignore = "bug: sync falso com tamanho grande segura frames válidos até chegarem 259 bytes (fase 3)"]
+    fn fake_sync_with_large_length_does_not_delay_valid_frames() {
+        // 0xA4 perdido no meio de lixo, com byte de tamanho 0xF0.
+        let mut stream = vec![ANT_SYNC, 0xF0, 0x4E];
+        let good = encode_ant_frame(0x4E, &[0x00, 1, 2, 3, 4, 5, 6, 7, 8]);
+        stream.extend(&good);
+        let frames = AntFrameParser::new().feed(&stream);
+        assert_eq!(frames.len(), 1, "o frame válido deveria sair na mesma leitura");
+    }
+
+    proptest! {
+        #[test]
+        fn parser_never_panics_and_roundtrips_valid_frames(
+            garbage in prop::collection::vec(any::<u8>(), 0..40),
+            msg_id in any::<u8>(),
+            payload in prop::collection::vec(any::<u8>(), 0..14),
+        ) {
+            let mut parser = AntFrameParser::new();
+            let _ = parser.feed(&garbage);
+            // Depois do lixo, um frame válido sozinho em um parser novo sempre sai igual.
+            let frame = encode_ant_frame(msg_id, &payload);
+            prop_assert_eq!(AntFrameParser::new().feed(&frame), vec![(msg_id, payload)]);
+        }
+    }
+
+    // --- Device ID da extensão ------------------------------------------------
+
+    #[test]
+    fn extended_device_id_cases() {
+        let mut payload = vec![0x00; 9];
+        payload.extend_from_slice(&[0x80, 0xC4, 0x6A, 17, 0x05]);
+        assert_eq!(extended_device_id(&payload), Some(27332));
+
+        let mut no_flag = payload.clone();
+        no_flag[9] = 0x00;
+        assert_eq!(extended_device_id(&no_flag), None, "sem bit 0x80");
+
+        let mut wildcard = payload.clone();
+        wildcard[10] = 0;
+        wildcard[11] = 0;
+        assert_eq!(extended_device_id(&wildcard), None, "ID 0 é curinga");
+
+        assert_eq!(extended_device_id(&payload[..13]), None, "extensão truncada");
+        assert_eq!(extended_device_id(&[]), None);
+    }
+
+    // --- Páginas 0x10 e 0x19 ----------------------------------------------------
+
+    #[test]
+    fn page10_speed_conversion_and_invalid_marker() {
+        // 9722 * 0.001 m/s = 9.722 m/s = 35.0 km/h
+        let mut data = [0x10, 0x19, 0, 0, 0, 0, 0, 0];
+        data[4..6].copy_from_slice(&9722u16.to_le_bytes());
+        let kmh = decode_fec_page10_speed_kmh(&data).unwrap();
+        assert!((kmh - 34.9992).abs() < 1e-9, "kmh={kmh}");
+
+        data[4..6].copy_from_slice(&0xFFFFu16.to_le_bytes());
+        assert_eq!(decode_fec_page10_speed_kmh(&data), None);
+
+        data[4..6].copy_from_slice(&0u16.to_le_bytes());
+        assert_eq!(decode_fec_page10_speed_kmh(&data), Some(0.0));
+    }
+
+    #[test]
+    fn page19_decodes_12_bit_power_ignoring_status_nibble() {
+        let p = decode_fec_page19(&page19(7, 92, 0x0ABC));
+        assert_eq!(p, FecPage19 { event_count: 7, cadence_rpm: Some(92), power_watts: Some(0x0ABC) });
+    }
+
+    #[test]
+    fn page19_invalid_markers() {
+        let mut data = page19(1, 0xFF, 0);
+        data[5] = 0xFF;
+        data[6] = 0x3F; // nibble baixo 0xF + bits de status
+        let p = decode_fec_page19(&data);
+        assert_eq!(p.cadence_rpm, None);
+        assert_eq!(p.power_watts, None);
+    }
+
+    // --- Page19Tracker ------------------------------------------------------------
+
+    #[test]
+    fn tracker_keeps_last_valid_values_when_fields_are_invalid() {
+        let t0 = Instant::now();
+        let mut t = Page19Tracker::new(t0);
+        assert_eq!(t.update(decode_fec_page19(&page19(1, 90, 200)), t0), (200, 90));
+        let mut invalid = page19(2, 0xFF, 0);
+        invalid[5] = 0xFF;
+        invalid[6] = 0x0F;
+        assert_eq!(t.update(decode_fec_page19(&invalid), t0), (200, 90));
+    }
+
+    #[test]
+    fn tracker_zeroes_frozen_buffer_after_5s() {
+        let t0 = Instant::now();
+        let mut t = Page19Tracker::new(t0);
+        let frozen = decode_fec_page19(&page19(9, 85, 210));
+        assert_eq!(t.update(frozen, t0), (210, 85));
+        assert_eq!(t.update(frozen, t0 + Duration::from_secs(4)), (210, 85));
+        assert_eq!(t.update(frozen, t0 + Duration::from_millis(5_100)), (0, 0));
+    }
+
+    #[test]
+    #[ignore = "bug: depois de zerar, o mesmo pacote congelado volta a contar como mudança (fase 3)"]
+    fn tracker_stays_zero_while_buffer_remains_frozen() {
+        let t0 = Instant::now();
+        let mut t = Page19Tracker::new(t0);
+        let frozen = decode_fec_page19(&page19(9, 85, 210));
+        t.update(frozen, t0);
+        assert_eq!(t.update(frozen, t0 + Duration::from_millis(5_100)), (0, 0));
+        for ms in [5_350, 5_600, 7_000, 12_000] {
+            assert_eq!(t.update(frozen, t0 + Duration::from_millis(ms)), (0, 0), "t={ms}ms");
+        }
+        // Volta a pedalar: o contador de eventos muda e os valores reaparecem.
+        assert_eq!(t.update(decode_fec_page19(&page19(10, 80, 150)), t0 + Duration::from_secs(13)), (150, 80));
+    }
+
+    #[test]
+    fn tracker_event_count_wraparound_counts_as_progress() {
+        let t0 = Instant::now();
+        let mut t = Page19Tracker::new(t0);
+        t.update(decode_fec_page19(&page19(255, 90, 200)), t0);
+        let after = t0 + Duration::from_secs(6);
+        assert_eq!(t.update(decode_fec_page19(&page19(0, 90, 200)), after), (200, 90));
+    }
+
+    #[test]
+    fn tracker_forget_event_count_accepts_same_packet_after_reconnect() {
+        let t0 = Instant::now();
+        let mut t = Page19Tracker::new(t0);
+        let pkt = decode_fec_page19(&page19(3, 88, 180));
+        t.update(pkt, t0);
+        t.forget_event_count();
+        // Mesmo pacote 10 s depois: depois de esquecer o contador, conta como novo.
+        assert_eq!(t.update(pkt, t0 + Duration::from_secs(10)), (180, 88));
     }
 }

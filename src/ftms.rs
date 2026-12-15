@@ -251,3 +251,135 @@ mod tests {
         );
     }
 }
+
+/// Casos de limite do FTMS (fase 1 do plano de melhorias).
+#[cfg(test)]
+mod edge_case_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn empty_control_point_returns_none() {
+        assert_eq!(decode_ftms_control_point(&[]), None);
+    }
+
+    #[test]
+    fn simple_opcodes_ignore_trailing_bytes() {
+        assert_eq!(decode_ftms_control_point(&[0x00]), Some(FtmsCommand::RequestControl));
+        assert_eq!(decode_ftms_control_point(&[0x01, 0xAA]), Some(FtmsCommand::Reset));
+        assert_eq!(decode_ftms_control_point(&[0x07]), Some(FtmsCommand::StartOrResume));
+        assert_eq!(decode_ftms_control_point(&[0x08, 0x01]), Some(FtmsCommand::StopOrPause));
+    }
+
+    #[test]
+    fn truncated_parameter_commands_are_not_applied() {
+        // 0x04 sem parâmetro e 0x11 com menos de 7 bytes não podem virar comando de resistência.
+        assert_eq!(decode_ftms_control_point(&[0x04]), Some(FtmsCommand::Unsupported(0x04)));
+        for len in 1..7 {
+            let pkt = [0x11, 0x00, 0x00, 0xC2, 0x01, 40, 51];
+            assert_eq!(
+                decode_ftms_control_point(&pkt[..len]),
+                Some(FtmsCommand::Unsupported(0x11)),
+                "len={len}"
+            );
+        }
+    }
+
+    #[test]
+    fn negative_resistance_is_floored_at_zero() {
+        // sint16 -100 (0xFF9C) -> -10.0 -> 0.0
+        assert_eq!(
+            decode_ftms_control_point(&[0x04, 0x9C, 0xFF]),
+            Some(FtmsCommand::SetTargetResistance(0.0))
+        );
+    }
+
+    #[test]
+    #[ignore = "bug: resistância sint16 sem limite superior (0x7FFF vira 3276.7) (fase 2)"]
+    fn resistance_above_range_is_clamped_to_100() {
+        assert_eq!(
+            decode_ftms_control_point(&[0x04, 0xFF, 0x7F]),
+            Some(FtmsCommand::SetTargetResistance(100.0))
+        );
+    }
+
+    #[test]
+    fn simulation_negative_grade_and_wind() {
+        // wind = -2.000 m/s (-2000 = 0xF830), grade = -6.25% (-625 = 0xFD8F)
+        let pkt = [0x11, 0x30, 0xF8, 0x8F, 0xFD, 0, 0];
+        let Some(FtmsCommand::SetIndoorBikeSimulation { wind_mps, grade_pct, crr, cw }) =
+            decode_ftms_control_point(&pkt)
+        else {
+            panic!("esperava simulação");
+        };
+        assert!((wind_mps + 2.0).abs() < 1e-9);
+        assert!((grade_pct + 6.25).abs() < 1e-9);
+        assert_eq!(crr, 0.0);
+        assert_eq!(cw, 0.0);
+    }
+
+    #[test]
+    fn simulation_extreme_values_stay_finite() {
+        let pkt = [0x11, 0x00, 0x80, 0xFF, 0x7F, 0xFF, 0xFF];
+        let Some(FtmsCommand::SetIndoorBikeSimulation { wind_mps, grade_pct, crr, cw }) =
+            decode_ftms_control_point(&pkt)
+        else {
+            panic!("esperava simulação");
+        };
+        assert!((wind_mps + 32.768).abs() < 1e-9);
+        assert!((grade_pct - 327.67).abs() < 1e-9);
+        assert!((crr - 0.0255).abs() < 1e-9);
+        assert!((cw - 2.55).abs() < 1e-9);
+    }
+
+    #[test]
+    fn ftms_response_codes() {
+        assert_eq!(encode_ftms_response(0x11, true), [0x80, 0x11, 0x01]);
+        assert_eq!(encode_ftms_response(0x05, false), [0x80, 0x05, 0x02]);
+    }
+
+    #[test]
+    fn cycling_power_measurement_layout() {
+        let pkt = encode_cycling_power_measurement(-5, 0xFFFF, 1024);
+        assert_eq!(pkt, vec![0x20, 0x00, 0xFB, 0xFF, 0xFF, 0xFF, 0x00, 0x04]);
+    }
+
+    #[test]
+    fn indoor_bike_data_clamps_negative_and_huge_inputs() {
+        let pkt = encode_indoor_bike_data(-10.0, f64::INFINITY, i16::MIN);
+        assert_eq!(u16::from_le_bytes([pkt[2], pkt[3]]), 0);
+        assert_eq!(u16::from_le_bytes([pkt[4], pkt[5]]), u16::MAX);
+        assert_eq!(i16::from_le_bytes([pkt[6], pkt[7]]), i16::MIN);
+    }
+
+    #[test]
+    fn indoor_bike_data_nan_encodes_as_zero() {
+        let pkt = encode_indoor_bike_data(f64::NAN, f64::NAN, 0);
+        assert_eq!(&pkt[2..6], &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn feature_bytes_advertise_simulation_and_resistance_without_power_target() {
+        let f = ftms_feature_bytes();
+        let target = u32::from_le_bytes([f[4], f[5], f[6], f[7]]);
+        assert_ne!(target & (1 << 13), 0, "simulação");
+        assert_ne!(target & (1 << 2), 0, "resistência");
+        assert_eq!(target & (1 << 3), 0, "sem power target (ERG fora do escopo)");
+    }
+
+    proptest! {
+        #[test]
+        fn control_point_never_panics(data in prop::collection::vec(any::<u8>(), 0..24)) {
+            let _ = decode_ftms_control_point(&data);
+        }
+
+        #[test]
+        fn decoded_resistance_is_finite_and_non_negative(data in prop::collection::vec(any::<u8>(), 2..4)) {
+            let mut data = data;
+            data[0] = 0x04;
+            if let Some(FtmsCommand::SetTargetResistance(r)) = decode_ftms_control_point(&data) {
+                prop_assert!(r.is_finite() && r >= 0.0, "r={}", r);
+            }
+        }
+    }
+}

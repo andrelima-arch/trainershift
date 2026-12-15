@@ -470,3 +470,243 @@ mod tests {
         }
     }
 }
+
+/// Casos de limite do decodificador (fase 1 do plano de melhorias).
+///
+/// Os testes com `#[ignore]` reproduzem bugs conhecidos e passam a rodar quando o bug
+/// for corrigido (fase 2). Rodar só eles: `cargo test -- --ignored`.
+#[cfg(test)]
+mod edge_case_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// Varint de 10 bytes que decodifica para `u64::MAX`.
+    const VARINT_U64_MAX: [u8; 10] = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01];
+
+    fn varint(v: u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        encode_varint(v, &mut out);
+        out
+    }
+
+    // --- Primitivas -------------------------------------------------------
+
+    #[test]
+    fn varint_decodes_u64_max_and_advances_position() {
+        let mut pos = 0;
+        assert_eq!(decode_varint(&VARINT_U64_MAX, &mut pos), Some(u64::MAX));
+        assert_eq!(pos, 10);
+    }
+
+    #[test]
+    fn varint_truncated_returns_none() {
+        for buf in [&[][..], &[0x80][..], &[0xFF, 0xFF][..]] {
+            let mut pos = 0;
+            assert_eq!(decode_varint(buf, &mut pos), None, "buf={buf:02x?}");
+        }
+    }
+
+    #[test]
+    fn varint_longer_than_10_bytes_returns_none() {
+        let buf = [0x80u8; 11];
+        let mut pos = 0;
+        assert_eq!(decode_varint(&buf, &mut pos), None);
+    }
+
+    #[test]
+    #[ignore = "bug: 10º byte do varint > 0x01 tem bits descartados em silêncio (fase 2)"]
+    fn varint_tenth_byte_above_one_is_rejected() {
+        let mut buf = VARINT_U64_MAX;
+        buf[9] = 0x02;
+        let mut pos = 0;
+        assert_eq!(decode_varint(&buf, &mut pos), None);
+    }
+
+    #[test]
+    fn zigzag_known_values() {
+        assert_eq!(zigzag_decode(0), 0);
+        assert_eq!(zigzag_decode(1), -1);
+        assert_eq!(zigzag_decode(2), 1);
+        assert_eq!(zigzag_decode(u64::MAX), i64::MIN);
+        assert_eq!(zigzag_decode(u64::MAX - 1), i64::MAX);
+    }
+
+    // --- decode_zwift_rx: comportamento atual que deve ser preservado -------
+
+    #[test]
+    fn empty_input_returns_none() {
+        assert_eq!(decode_zwift_rx(&[]), None);
+    }
+
+    #[test]
+    fn unknown_opcode_is_reported_not_rejected() {
+        assert_eq!(decode_zwift_rx(&[0x7E, 0x01]), Some(ZwiftRxMessage::Unknown(0x7E)));
+    }
+
+    #[test]
+    fn hub_request_with_and_without_id() {
+        assert_eq!(
+            decode_zwift_rx(&[OPCODE_HUB_REQUEST, 0x08, 0x05]),
+            Some(ZwiftRxMessage::HubRequest { data_object_id: 5 })
+        );
+        assert_eq!(
+            decode_zwift_rx(&[OPCODE_HUB_REQUEST]),
+            Some(ZwiftRxMessage::HubRequest { data_object_id: 0 })
+        );
+    }
+
+    #[test]
+    fn hub_request_truncated_varint_returns_none() {
+        assert_eq!(decode_zwift_rx(&[OPCODE_HUB_REQUEST, 0x08, 0x80]), None);
+    }
+
+    #[test]
+    fn command_with_length_past_end_returns_none() {
+        // field 5 (PhysicalParam), len 10, mas só 2 bytes seguem
+        assert_eq!(decode_zwift_rx(&[OPCODE_HUB_COMMAND, 0x2A, 0x0A, 0x10, 0x01]), None);
+    }
+
+    #[test]
+    fn command_with_empty_physical_param_is_empty() {
+        assert_eq!(
+            decode_zwift_rx(&[OPCODE_HUB_COMMAND, 0x2A, 0x00]),
+            Some(ZwiftRxMessage::Command(HubCommand {
+                simulation: None,
+                physical: Some(PhysicalParam::default()),
+            }))
+        );
+    }
+
+    #[test]
+    fn unknown_fields_are_skipped_for_forward_compatibility() {
+        // Campos desconhecidos de todos os wire types válidos antes do PhysicalParam:
+        // f1 varint, f6 fixed64, f7 bytes, f9 fixed32, depois f5 { gear_ratio = 22200 }.
+        let mut buf = vec![OPCODE_HUB_COMMAND];
+        buf.extend_from_slice(&[0x08, 0x2A]);
+        buf.push(0x31);
+        buf.extend_from_slice(&[0; 8]);
+        buf.extend_from_slice(&[0x3A, 0x03, 0xAA, 0xBB, 0xCC]);
+        buf.push(0x4D);
+        buf.extend_from_slice(&[0; 4]);
+        let mut phys = vec![0x10];
+        phys.extend(varint(22200));
+        buf.push(0x2A);
+        buf.extend(varint(phys.len() as u64));
+        buf.extend(phys);
+
+        let Some(ZwiftRxMessage::Command(cmd)) = decode_zwift_rx(&buf) else {
+            panic!("esperava Command");
+        };
+        assert_eq!(cmd.physical.and_then(|p| p.gear_ratio_x10000), Some(22200));
+    }
+
+    #[test]
+    fn negative_incline_and_wind_decode_via_zigzag() {
+        // SimulationParam { wind = -1.50 m/s (zz 299), incline = -4.25% (zz 849) }
+        let mut sim = vec![0x08];
+        sim.extend(varint(zigzag_encode(-150)));
+        sim.push(0x10);
+        sim.extend(varint(zigzag_encode(-425)));
+        let mut buf = vec![OPCODE_HUB_COMMAND, 0x22];
+        buf.extend(varint(sim.len() as u64));
+        buf.extend(sim);
+
+        let Some(ZwiftRxMessage::Command(cmd)) = decode_zwift_rx(&buf) else {
+            panic!("esperava Command");
+        };
+        let sim = cmd.simulation.expect("simulation");
+        assert_eq!(sim.wind_mps, Some(-1.5));
+        assert_eq!(sim.incline_pct, Some(-4.25));
+    }
+
+    #[test]
+    fn repeated_field_last_value_wins() {
+        let buf = [OPCODE_HUB_COMMAND, 0x2A, 0x02, 0x10, 0x01, 0x2A, 0x02, 0x10, 0x02];
+        let Some(ZwiftRxMessage::Command(cmd)) = decode_zwift_rx(&buf) else {
+            panic!("esperava Command");
+        };
+        assert_eq!(cmd.physical.and_then(|p| p.gear_ratio_x10000), Some(2));
+    }
+
+    // --- Bugs conhecidos (fase 2) ------------------------------------------
+
+    #[test]
+    #[ignore = "bug: pos + len estoura com tamanho enorme e o slice entra em pânico (fase 2)"]
+    fn command_with_huge_length_does_not_panic() {
+        for field_tag in [0x22u8, 0x2A] {
+            let mut buf = vec![OPCODE_HUB_COMMAND, field_tag];
+            buf.extend_from_slice(&VARINT_U64_MAX);
+            let res = std::panic::catch_unwind(|| decode_zwift_rx(&buf));
+            assert_eq!(res.ok(), Some(None), "tag 0x{field_tag:02X}");
+        }
+    }
+
+    #[test]
+    #[ignore = "bug: skip_field soma pos + len sem checar estouro (fase 2)"]
+    fn unknown_bytes_field_with_huge_length_does_not_panic() {
+        // field 7 wire 2 (0x3A) desconhecido, tamanho u64::MAX
+        let mut buf = vec![OPCODE_HUB_COMMAND, 0x3A];
+        buf.extend_from_slice(&VARINT_U64_MAX);
+        let res = std::panic::catch_unwind(|| decode_zwift_rx(&buf));
+        assert!(res.is_ok(), "entrou em pânico");
+        assert_eq!(res.unwrap(), None);
+    }
+
+    #[test]
+    #[ignore = "bug: wire types inválidos (3, 4, 6, 7) devolvem comando parcial em vez de None (fase 2)"]
+    fn invalid_wire_types_reject_the_command() {
+        for wire in [3u8, 4, 6, 7] {
+            let buf = [OPCODE_HUB_COMMAND, 0x2A, 0x02, 0x10, 0x01, (1 << 3) | wire];
+            assert_eq!(decode_zwift_rx(&buf), None, "wire type {wire}");
+        }
+    }
+
+    // --- Propriedades -------------------------------------------------------
+
+    proptest! {
+        #[test]
+        fn varint_roundtrip(v in any::<u64>()) {
+            let buf = varint(v);
+            prop_assert!(buf.len() <= 10);
+            let mut pos = 0;
+            prop_assert_eq!(decode_varint(&buf, &mut pos), Some(v));
+            prop_assert_eq!(pos, buf.len());
+        }
+
+        #[test]
+        fn zigzag_roundtrip(v in any::<i64>()) {
+            prop_assert_eq!(zigzag_decode(zigzag_encode(v)), v);
+        }
+
+        #[test]
+        fn gear_ratio_ack_always_starts_with_hub_response(v in any::<u32>()) {
+            let out = encode_gear_ratio_ack(v);
+            prop_assert_eq!(out[0], OPCODE_HUB_RESPONSE);
+        }
+    }
+
+    proptest! {
+        // Gera comandos com tag de bytes (campos 4, 5 ou desconhecido) seguida de um
+        // tamanho arbitrário de 64 bits: o caso que hoje causa pânico.
+        #[test]
+        #[ignore = "bug: pânico com tamanho arbitrário (fase 2)"]
+        fn decode_never_panics_on_structured_garbage(
+            tag in prop::sample::select(vec![0x22u8, 0x2A, 0x3A]),
+            // Metade dos casos perto de u64::MAX, onde `pos + len` estoura.
+            len in prop_oneof![any::<u64>(), (u64::MAX - 64)..=u64::MAX],
+            tail in prop::collection::vec(any::<u8>(), 0..32),
+        ) {
+            let mut buf = vec![OPCODE_HUB_COMMAND, tag];
+            buf.extend(varint(len));
+            buf.extend(tail);
+            prop_assert!(std::panic::catch_unwind(|| decode_zwift_rx(&buf)).is_ok());
+        }
+
+        // Bytes totalmente aleatórios quase nunca formam um tamanho perto de u64::MAX,
+        // então esta propriedade já vale hoje e protege contra outros pânicos.
+        #[test]
+        fn decode_never_panics_on_random_bytes(buf in prop::collection::vec(any::<u8>(), 0..64)) {
+            prop_assert!(std::panic::catch_unwind(|| decode_zwift_rx(&buf)).is_ok());
+        }
+    }
+}

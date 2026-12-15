@@ -27,3 +27,6 @@ wry = "0.58"
 opt-level = 3
 lto = true
 strip = true
+
+[dev-dependencies]
+proptest = "1"

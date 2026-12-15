@@ -656,3 +656,95 @@ mod tests {
             .expect("oneshot resolved");
     }
 }
+
+/// Pacotes reais capturados de um Zwift Play (controle esquerdo) em 2026-12-14,
+/// durante o teste de referência da fase 1 do plano de melhorias.
+#[cfg(test)]
+mod real_capture_tests {
+    use super::*;
+
+    /// Nenhum botão pressionado (máscara 0xFFFFFFFF, lógica invertida).
+    const PLAY_IDLE: &[u8] = &[
+        0x23, 0x08, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x1A, 0x04, 0x08, 0x00, 0x10, 0x00, 0x1A, 0x04,
+        0x08, 0x01, 0x10, 0x00, 0x1A, 0x04, 0x08, 0x02, 0x10, 0x00, 0x1A, 0x04, 0x08, 0x03, 0x10,
+        0x00,
+    ];
+    /// Botão de troca do controle esquerdo (bit 0x100 em zero).
+    const PLAY_LEFT_SHIFT: &[u8] = &[
+        0x23, 0x08, 0xFF, 0xFD, 0xFF, 0xFF, 0x0F, 0x1A, 0x04, 0x08, 0x00, 0x10, 0x00, 0x1A, 0x04,
+        0x08, 0x01, 0x10, 0x00, 0x1A, 0x04, 0x08, 0x02, 0x10, 0x00, 0x1A, 0x04, 0x08, 0x03, 0x10,
+        0x00,
+    ];
+    /// Direcional para cima (bit 0x002 em zero).
+    const PLAY_DPAD_UP: &[u8] = &[
+        0x23, 0x08, 0xFD, 0xFF, 0xFF, 0xFF, 0x0F, 0x1A, 0x04, 0x08, 0x00, 0x10, 0x00, 0x1A, 0x04,
+        0x08, 0x01, 0x10, 0x00, 0x1A, 0x04, 0x08, 0x02, 0x10, 0x00, 0x1A, 0x04, 0x08, 0x03, 0x10,
+        0x00,
+    ];
+    /// Direcional para baixo (bit 0x008 em zero).
+    const PLAY_DPAD_DOWN: &[u8] = &[
+        0x23, 0x08, 0xF7, 0xFF, 0xFF, 0xFF, 0x0F, 0x1A, 0x04, 0x08, 0x00, 0x10, 0x00, 0x1A, 0x04,
+        0x08, 0x01, 0x10, 0x00, 0x1A, 0x04, 0x08, 0x02, 0x10, 0x00, 0x1A, 0x04, 0x08, 0x03, 0x10,
+        0x00,
+    ];
+
+    /// Mesmo pacote com só o bit `bit` em zero.
+    fn play_with_bit_pressed(bit: u32) -> Vec<u8> {
+        let mask = 0xFFFF_FFFFu32 & !bit;
+        let mut out = vec![0x23, 0x08];
+        crate::zwift_proto::encode_varint(mask as u64, &mut out);
+        out.extend_from_slice(&PLAY_IDLE[7..]);
+        out
+    }
+
+    #[test]
+    fn idle_packet_presses_nothing() {
+        assert_eq!(decode_button_press(PLAY_IDLE), Some((false, false)));
+    }
+
+    #[test]
+    fn helper_rebuilds_real_captures() {
+        assert_eq!(play_with_bit_pressed(0x100), PLAY_LEFT_SHIFT);
+        assert_eq!(play_with_bit_pressed(0x002), PLAY_DPAD_UP);
+        assert_eq!(play_with_bit_pressed(0x008), PLAY_DPAD_DOWN);
+    }
+
+    #[test]
+    fn dpad_does_not_shift() {
+        assert_eq!(decode_button_press(PLAY_DPAD_UP), Some((false, false)));
+        assert_eq!(decode_button_press(PLAY_DPAD_DOWN), Some((false, false)));
+    }
+
+    #[test]
+    fn keepalive_and_battery_packets_are_not_buttons() {
+        assert_eq!(decode_button_press(&[0x15]), None);
+        assert_eq!(decode_button_press(&[0x19, 0x10, 0x56]), None);
+        assert_eq!(decode_button_press(&[]), None);
+    }
+
+    /// Comportamento atual: o botão do controle esquerdo sobe marcha.
+    /// A fase 3 (parte 3g) troca isso pela convenção do Zwift (esquerdo desce).
+    #[test]
+    fn current_behavior_left_shift_goes_up() {
+        assert_eq!(decode_button_press(PLAY_LEFT_SHIFT), Some((true, false)));
+    }
+
+    #[test]
+    #[ignore = "bug: Play esquerdo só sobe marcha; deveria descer, como no Zwift (fase 3, parte 3g)"]
+    fn left_controller_shift_goes_down() {
+        assert_eq!(decode_button_press(PLAY_LEFT_SHIFT), Some((false, true)));
+    }
+
+    #[test]
+    #[ignore = "bug: bits do controle direito (0x1000/0x2000) são ignorados (fase 3, parte 3g)"]
+    fn right_controller_shift_goes_up() {
+        assert_eq!(decode_button_press(&play_with_bit_pressed(0x1000)), Some((true, false)));
+    }
+
+    #[test]
+    fn truncated_play_packets_do_not_panic() {
+        for len in 0..PLAY_LEFT_SHIFT.len() {
+            let _ = decode_button_press(&PLAY_LEFT_SHIFT[..len]);
+        }
+    }
+}
