@@ -426,7 +426,12 @@ fn register_mdns(instance_name: &str, port: u16) -> anyhow::Result<(MdnsAdvertis
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
-    let host_name = format!("{}.local.", host_label.trim_matches('-'));
+    let trimmed_host = host_label.trim_matches('-');
+    let host_name = if trimmed_host.is_empty() {
+        "zwift-ant.local.".to_string()
+    } else {
+        format!("{}.local.", trimmed_host)
+    };
 
     let ip = local_ip_address::local_ip()
         .map(|ip| ip.to_string())

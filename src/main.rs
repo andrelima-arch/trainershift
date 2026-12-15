@@ -46,32 +46,32 @@ fn main() -> anyhow::Result<()> {
     let config = AppConfig::load();
 
     let (bridge, ui_port) = rt.block_on(async {
-        info!("Iniciando ZwiftANT...");
+        info!("Starting ZwiftANT...");
         let bridge = Bridge::start(config).await?;
         let ui_port = web::start_web_server(bridge.clone(), log_buffer.clone()).await?;
-        info!("Interface Web / API ativa em http://127.0.0.1:{}", ui_port);
+        info!("Web UI / API active at http://127.0.0.1:{}", ui_port);
         anyhow::Ok((bridge, ui_port))
     })?;
 
     if headless {
         rt.block_on(async {
             println!("\n============================================================");
-            println!("  ZwiftANT — Modo Headless / Web");
-            println!("  Interface gráfica: http://127.0.0.1:{}", ui_port);
-            println!("  Pressione Ctrl+C para encerrar.");
+            println!("  ZwiftANT — Headless / Web Mode");
+            println!("  Web UI: http://127.0.0.1:{}", ui_port);
+            println!("  Press Ctrl+C to exit.");
             println!("============================================================\n");
             let _ = tokio::signal::ctrl_c().await;
         });
     } else if use_tui {
         rt.block_on(async { tui::run_tui(bridge.clone(), log_buffer).await })?;
     } else if let Err(err) = desktop::run_desktop_window(ui_port) {
-        error!("Não foi possível abrir a janela desktop ({err}); abrindo fallback TUI...");
+        error!("Could not open desktop window ({err}); falling back to TUI...");
         rt.block_on(async { tui::run_tui(bridge.clone(), log_buffer).await })?;
     }
 
     rt.block_on(async {
         bridge.shutdown_on_exit().await;
-        info!("Encerrando ZwiftANT...");
+        info!("Shutting down ZwiftANT...");
     });
     Ok(())
 }

@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-theme="light">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ZwiftANT — Marcha Virtual</title>
+  <title>ZwiftANT — Virtual Shifting</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -18,20 +18,20 @@
         </div>
         <div class="brand-copy">
           <h1>ZwiftANT</h1>
-          <p data-i18n="brandSubtitle">ANT+ FE-C · Marcha Virtual</p>
+          <p data-i18n="brandSubtitle">ANT+ FE-C · Virtual Shifting</p>
         </div>
       </div>
 
       <!-- ABAS ESTILO NEUMÓRFICO -->
-      <nav class="nav-tiles" aria-label="Navegação principal">
-        <button id="tabCockpit" class="nav-tile active" data-tab="cockpit" title="Cockpit (Tecla 1)" data-i18n-title="tabCockpitTitle">
+      <nav class="nav-tiles" aria-label="Main navigation">
+        <button id="tabCockpit" class="nav-tile active" data-tab="cockpit" title="Cockpit (Key 1)" data-i18n-title="tabCockpitTitle">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 14l4-4" />
             <path d="M3.34 19a10 10 0 1 1 17.32 0" />
           </svg>
           <span>Cockpit</span>
         </button>
-        <button id="tabLogs" class="nav-tile" data-tab="logs" title="Logs em tempo real (Tecla 2)" data-i18n-title="tabLogsTitle">
+        <button id="tabLogs" class="nav-tile" data-tab="logs" title="Live logs (Key 2)" data-i18n-title="tabLogsTitle">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="4 17 10 11 4 5" />
             <line x1="12" y1="19" x2="20" y2="19" />
@@ -45,17 +45,25 @@
       <div class="topbar-actions">
         <div id="globalBadge" class="status-pill status-muted">
           <span class="pulse-dot"></span>
-          <span id="globalBadgeText" data-i18n="initializing">Inicializando...</span>
+          <span id="globalBadgeText" data-i18n="initializing">Starting...</span>
         </div>
 
-        <button id="btnRecord" class="record-btn" title="Gravar log de treino em JSONL (Tecla L)" data-i18n-title="recordBtnTitle">
+        <button id="btnRecord" class="record-btn" title="Record workout log to JSONL (Key L)" data-i18n-title="recordBtnTitle">
           <span class="rec-dot"></span>
-          <span id="btnRecordText" data-i18n="recordWorkout">Gravar Treino</span>
+          <span id="btnRecordText" data-i18n="recordWorkout">Record Ride</span>
         </button>
 
-        <button id="btnLang" class="icon-tile lang-tile" title="Alternar idioma (PT / EN)" data-i18n-title="langBtnTitle" aria-label="Language">PT</button>
+        <button id="btnLang" class="icon-tile lang-tile" title="Switch language (EN / PT)" data-i18n-title="langBtnTitle" aria-label="Language">EN</button>
 
-        <button id="btnTheme" class="icon-tile" title="Alternar tema claro / escuro" data-i18n-title="themeBtnTitle" aria-label="Alternar tema">
+        <button id="btnSettings" class="icon-tile settings-tile" title="Trainer &amp; bridge settings (Key ,)" data-i18n-title="settingsBtnTitle" aria-label="Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+          <span id="settingsPendingDot" class="settings-dot hidden" aria-hidden="true"></span>
+        </button>
+
+        <button id="btnTheme" class="icon-tile" title="Toggle light / dark theme" data-i18n-title="themeBtnTitle" aria-label="Toggle theme">
           <svg id="iconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
           </svg>
@@ -80,14 +88,14 @@
       <section class="neu-card card-gear">
         <div class="card-head">
           <div class="card-title-group">
-            <span class="eyebrow" data-i18n="eyebrowDrivetrain">Transmissão Virtual</span>
-            <h2 data-i18n="titleVirtualGear">Marcha Virtual</h2>
+            <span class="eyebrow" data-i18n="eyebrowDrivetrain">Virtual Drivetrain</span>
+            <h2 data-i18n="titleVirtualGear">Virtual Gear</h2>
           </div>
-          <span id="gearSourceBadge" class="soft-chip">Padrão</span>
+          <span id="gearSourceBadge" class="soft-chip">Default</span>
         </div>
 
         <div class="gear-stage">
-          <button id="btnShiftDown" class="shift-orb" title="Descer marcha (← ou [)" data-i18n-title="shiftDownTitle" aria-label="Descer marcha">
+          <button id="btnShiftDown" class="shift-orb" title="Shift down (← or [)" data-i18n-title="shiftDownTitle" aria-label="Shift down">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
               <line x1="6" y1="12" x2="18" y2="12" />
             </svg>
@@ -108,11 +116,11 @@
             </svg>
             <div class="radial-disc">
               <span id="virtualGear" class="gear-big">11</span>
-              <span class="gear-sub" data-i18n="of24">de 24</span>
+              <span class="gear-sub" data-i18n="of24">of 24</span>
             </div>
           </div>
 
-          <button id="btnShiftUp" class="shift-orb shift-orb-accent" title="Subir marcha (→ ou ])" data-i18n-title="shiftUpTitle" aria-label="Subir marcha">
+          <button id="btnShiftUp" class="shift-orb shift-orb-accent" title="Shift up (→ or ])" data-i18n-title="shiftUpTitle" aria-label="Shift up">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
               <line x1="12" y1="6" x2="12" y2="18" />
               <line x1="6" y1="12" x2="18" y2="12" />
@@ -124,9 +132,9 @@
         <div class="ratio-pill neu-inset">
           <span>Zwift <strong id="zwiftRatio">2.22</strong></span>
           <span class="op">×</span>
-          <span><span data-i18n="lblFactor">Fator</span> <strong id="factorInline" class="text-accent">1.00</strong></span>
+          <span><span data-i18n="lblFactor">Factor</span> <strong id="factorInline" class="text-accent">1.00</strong></span>
           <span class="op">=</span>
-          <span><span data-i18n="lblRatio">Relação</span> <strong id="effectiveRatio" class="text-strong">2.22</strong></span>
+          <span><span data-i18n="lblRatio">Ratio</span> <strong id="effectiveRatio" class="text-strong">2.22</strong></span>
         </div>
 
         <!-- BARRA TIMELINE / CASSETE 1..24 -->
@@ -135,12 +143,12 @@
             <div class="cassette-rail neu-inset">
               <div id="cassetteFill" class="cassette-fill"></div>
             </div>
-            <div id="cassetteBar" class="cassette-stops" aria-label="Selecionar marcha 1 a 24"></div>
+            <div id="cassetteBar" class="cassette-stops" aria-label="Select gear 1 to 24"></div>
           </div>
           <div class="cassette-labels">
-            <span data-i18n="gearEasy">1 · Leve</span>
-            <span class="shortcut-hint" data-i18n-html="keyboardArrows">Teclado: <kbd>←</kbd> <kbd>→</kbd></span>
-            <span data-i18n="gearHard">24 · Pesada</span>
+            <span data-i18n="gearEasy">1 · Easy</span>
+            <span class="shortcut-hint" data-i18n-html="keyboardArrows">Keys: <kbd>←</kbd> <kbd>→</kbd></span>
+            <span data-i18n="gearHard">24 · Hard</span>
           </div>
         </div>
       </section>
@@ -149,8 +157,8 @@
       <section class="neu-card card-factor">
         <div class="card-head">
           <div class="card-title-group">
-            <span class="eyebrow" data-i18n="eyebrowCalibration">Calibragem Global</span>
-            <h2 data-i18n="titleGearFactor">Fator de Gear Ratio</h2>
+            <span class="eyebrow" data-i18n="eyebrowCalibration">Global Calibration</span>
+            <h2 data-i18n="titleGearFactor">Gear Ratio Factor</h2>
           </div>
           <span id="factorBadge" class="accent-pill">1.00×</span>
         </div>
@@ -175,9 +183,9 @@
           <span id="sliderPct" class="slider-readout">1.00×</span>
         </div>
         <div class="slider-scale">
-          <span data-i18n="scaleLighter">0.25× Mais leve</span>
-          <span data-i18n-html="keysUpDown">Teclas <kbd>↑</kbd> <kbd>↓</kbd></span>
-          <span data-i18n="scaleHeavier">4.00× Mais pesado</span>
+          <span data-i18n="scaleLighter">0.25× Easier</span>
+          <span data-i18n-html="keysUpDown">Keys <kbd>↑</kbd> <kbd>↓</kbd></span>
+          <span data-i18n="scaleHeavier">4.00× Harder</span>
         </div>
 
         <!-- VALOR CUSTOMIZADO + MODO ANT+ -->
@@ -189,18 +197,18 @@
               min="0.25"
               max="4.00"
               step="0.01"
-              placeholder="Ex: 1.15"
+              placeholder="e.g. 1.15"
               data-i18n-placeholder="customFactorPlaceholder"
               aria-label="Custom gear factor"
             />
-            <button type="submit" class="apply-pill" data-i18n="btnApply">Aplicar</button>
+            <button type="submit" class="apply-pill" data-i18n="btnApply">Apply</button>
           </form>
 
           <div class="mode-block">
-            <span class="micro-label" data-i18n="lblAntControl">Controle ANT+ FE-C</span>
+            <span class="micro-label" data-i18n="lblAntControl">ANT+ FE-C Control</span>
             <div class="segmented-well neu-inset" id="controlModeGroup">
-              <button type="button" class="seg-pill active" data-mode="simulation_grade" data-i18n="modeSim">Simulação (%)</button>
-              <button type="button" class="seg-pill" data-mode="basic_resistance" data-i18n="modeBasic">Básica</button>
+              <button type="button" class="seg-pill active" data-mode="simulation_grade" data-i18n="modeSim">Simulation (%)</button>
+              <button type="button" class="seg-pill" data-mode="basic_resistance" data-i18n="modeBasic">Basic</button>
             </div>
           </div>
         </div>
@@ -209,27 +217,27 @@
         <div class="weight-block">
           <div class="weight-head">
             <div class="weight-meta">
-              <span class="micro-label" data-i18n="lblWeightFec">Peso (Rolo FE-C)</span>
+              <span class="micro-label" data-i18n="lblWeightFec">Weight (FE-C Trainer)</span>
               <span id="weightSourceBadge" class="weight-chip">Auto · 84.0 kg</span>
             </div>
             <div class="segmented-well weight-mode-well neu-inset" id="weightModeGroup" role="group" aria-label="Weight source">
-              <button type="button" class="seg-pill active" data-weight-mode="auto" title="Sincronizar peso automaticamente com o Zwift" data-i18n-title="weightAutoTitle" data-i18n="weightAuto">Auto Zwift</button>
-              <button type="button" class="seg-pill" data-weight-mode="manual" title="Fixar peso manualmente (ignora o Zwift)" data-i18n-title="weightManualTitle" data-i18n="weightManual">Manual</button>
+              <button type="button" class="seg-pill active" data-weight-mode="auto" title="Sync weight automatically from Zwift" data-i18n-title="weightAutoTitle" data-i18n="weightAuto">Auto Zwift</button>
+              <button type="button" class="seg-pill" data-weight-mode="manual" title="Lock manual weight (ignores Zwift)" data-i18n-title="weightManualTitle" data-i18n="weightManual">Manual</button>
             </div>
           </div>
           <form id="weightForm" class="weight-form neu-inset is-auto">
-            <label class="weight-field" title="Peso do ciclista em kg (30 a 250)" data-i18n-title="riderWeightTitle">
-              <span class="wf-lbl" data-i18n="lblRider">Ciclista</span>
+            <label class="weight-field" title="Rider weight in kg (30 to 250)" data-i18n-title="riderWeightTitle">
+              <span class="wf-lbl" data-i18n="lblRider">Rider</span>
               <input id="riderWeightInput" type="number" min="30" max="250" step="0.5" value="75.0" disabled aria-label="Rider weight kg" />
               <span class="wf-unit">kg</span>
             </label>
             <span class="weight-sep" aria-hidden="true"></span>
-            <label class="weight-field" title="Peso da bicicleta em kg (2 a 50)" data-i18n-title="bikeWeightTitle">
+            <label class="weight-field" title="Bike weight in kg (2 to 50)" data-i18n-title="bikeWeightTitle">
               <span class="wf-lbl" data-i18n="lblBike">Bike</span>
               <input id="bikeWeightInput" type="number" min="2" max="50" step="0.5" value="9.0" disabled aria-label="Bike weight kg" />
               <span class="wf-unit">kg</span>
             </label>
-            <button type="submit" id="btnWeightSave" class="apply-pill hidden" data-i18n="btnSave">Salvar</button>
+            <button type="submit" id="btnWeightSave" class="apply-pill hidden" data-i18n="btnSave">Save</button>
           </form>
         </div>
       </section>
@@ -238,36 +246,36 @@
       <section class="neu-card card-telemetry">
         <div class="card-head">
           <div class="card-title-group">
-            <span class="eyebrow" data-i18n="eyebrowRealtime">Tempo Real · 60s</span>
-            <h2 data-i18n="titleTelemetry">Telemetria &amp; Resistência</h2>
+            <span class="eyebrow" data-i18n="eyebrowRealtime">Real Time · 60s</span>
+            <h2 data-i18n="titleTelemetry">Telemetry &amp; Resistance</h2>
           </div>
-          <span id="powerPeakBadge" class="soft-chip">Pico 0 W</span>
+          <span id="powerPeakBadge" class="soft-chip">Peak 0 W</span>
         </div>
 
         <div class="metrics-trio">
           <div class="metric-tile metric-power">
-            <span class="metric-label" data-i18n="metricPower">Potência</span>
+            <span class="metric-label" data-i18n="metricPower">Power</span>
             <div class="metric-val-row">
               <span id="valPower" class="metric-num text-accent">0</span>
               <span class="metric-unit">W</span>
             </div>
           </div>
           <div class="metric-tile">
-            <span class="metric-label" data-i18n="metricCadence">Cadência</span>
+            <span class="metric-label" data-i18n="metricCadence">Cadence</span>
             <div class="metric-val-row">
               <span id="valCadence" class="metric-num">0</span>
               <span class="metric-unit">rpm</span>
             </div>
           </div>
           <div class="metric-tile">
-            <span class="metric-label" data-i18n="metricHr">Cardíaco</span>
+            <span class="metric-label" data-i18n="metricHr">Heart Rate</span>
             <div class="metric-val-row">
               <span id="valHeartRate" class="metric-num text-hr">--</span>
               <span class="metric-unit">bpm</span>
             </div>
           </div>
           <div class="metric-tile">
-            <span class="metric-label" data-i18n="metricSpeed">Velocidade</span>
+            <span class="metric-label" data-i18n="metricSpeed">Speed</span>
             <div class="metric-val-row">
               <span id="valSpeed" class="metric-num">0.0</span>
               <span class="metric-unit">km/h</span>
@@ -297,23 +305,23 @@
             <path id="waveLinePath" class="wave-line" d="" />
           </svg>
           <span id="waveTipMarker" class="wave-tip-marker" aria-hidden="true"></span>
-          <span id="chartEmptyHint" class="chart-hint" data-i18n="chartEmptyHint">Pedale ou ative o Simulador para ver a curva de potência</span>
+          <span id="chartEmptyHint" class="chart-hint" data-i18n="chartEmptyHint">Pedal or enable Simulator to view the power curve</span>
         </div>
 
         <!-- EQUAÇÃO DE INCLINAÇÃO / RESISTÊNCIA -->
         <div class="grade-bar neu-inset">
           <div class="grade-step">
-            <span class="grade-lbl" data-i18n="lblZwiftGrade">Pista Zwift</span>
+            <span class="grade-lbl" data-i18n="lblZwiftGrade">Zwift Grade</span>
             <strong id="valZwiftGrade">+0.0%</strong>
           </div>
           <span class="grade-op">+</span>
           <div class="grade-step">
-            <span class="grade-lbl" data-i18n="lblGearOffset">Ajuste Marcha</span>
+            <span class="grade-lbl" data-i18n="lblGearOffset">Gear Offset</span>
             <strong id="valGearOffset" class="text-sky">0.0%</strong>
           </div>
           <span class="grade-op">=</span>
-          <div class="grade-step grade-target">
-            <span class="grade-lbl" data-i18n="lblTrainerTarget">Alvo Rolo</span>
+          <div id="gradeTargetBox" class="grade-step grade-target">
+            <span class="grade-lbl" data-i18n="lblTrainerTarget">Trainer Target</span>
             <strong id="valTrainerGrade" class="text-accent">+0.0%</strong>
           </div>
         </div>
@@ -323,13 +331,13 @@
       <section class="neu-card card-devices">
         <div class="card-head">
           <div class="card-title-group">
-            <span class="eyebrow" data-i18n="eyebrowHardware">Conexões &amp; Hardware</span>
-            <h2 data-i18n="titleDevices">Dispositivos</h2>
+            <span class="eyebrow" data-i18n="eyebrowHardware">Connections &amp; Hardware</span>
+            <h2 data-i18n="titleDevices">Devices</h2>
           </div>
 
           <!-- TOGGLE SWITCH NEUMÓRFICO (ESTILO REFERÊNCIA ON) -->
-          <label class="neu-switch" title="Gera dados virtuais para testar sem pedalar" data-i18n-title="simSwitchTitle">
-            <span class="switch-caption" data-i18n="lblSimulator">Simulador</span>
+          <label class="neu-switch" title="Generate virtual telemetry to test without pedaling" data-i18n-title="simSwitchTitle">
+            <span class="switch-caption" data-i18n="lblSimulator">Simulator</span>
             <input type="checkbox" id="chkSimulator" />
             <span class="switch-track">
               <span class="switch-label-on">ON</span>
@@ -352,9 +360,9 @@
             </div>
             <div class="device-meta">
               <div class="device-name">ANT+ USB</div>
-              <div class="device-desc" id="txtAntStick">Procurando dongle...</div>
+              <div class="device-desc" id="txtAntStick">Searching for dongle...</div>
             </div>
-            <button id="btnAntRescan" class="soft-action-btn" data-i18n="btnRescan">Rebuscar</button>
+            <button id="btnAntRescan" class="soft-action-btn" data-i18n="btnRescan">Rescan</button>
           </div>
 
           <div class="device-row">
@@ -369,7 +377,7 @@
             </div>
             <div class="device-meta">
               <div class="device-name" data-i18n="devTrainer">Smart Trainer FE-C</div>
-              <div class="device-desc" id="txtTrainer">Aguardando Smart Trainer ANT+ FE-C...</div>
+              <div class="device-desc" id="txtTrainer">Waiting for ANT+ FE-C Smart Trainer...</div>
             </div>
           </div>
 
@@ -381,10 +389,10 @@
               </svg>
             </div>
             <div class="device-meta">
-              <div class="device-name" data-i18n="devHrm">Freq. Cardíaca (ANT+ HRM)</div>
-              <div class="device-desc" id="txtHrm">Procurando sensor cardíaco ANT+...</div>
+              <div class="device-name" data-i18n="devHrm">Heart Rate (ANT+ HRM)</div>
+              <div class="device-desc" id="txtHrm">Searching for ANT+ Heart Rate sensor (Ch 1)...</div>
             </div>
-            <button id="btnHrmToggle" class="soft-action-btn">Ativo</button>
+            <button id="btnHrmToggle" class="soft-action-btn">Disable</button>
           </div>
 
           <div class="device-row">
@@ -397,12 +405,12 @@
               </svg>
             </div>
             <div class="device-meta">
-              <div class="device-name" data-i18n="devZwift">Zwift (Wi-Fi / Rede)</div>
-              <div class="device-desc" id="txtZwift">Pareie "KICKR CORE 0001"</div>
+              <div class="device-name" data-i18n="devZwift">Zwift (Wi-Fi / Network)</div>
+              <div class="device-desc" id="txtZwift">Pair "KICKR CORE 0001" (Wi-Fi/Network)</div>
             </div>
           </div>
 
-          <div class="device-row" id="rowBle" title="No Zwift, pareie o Zwift Play diretamente no jogo (Controls) para manter direção, freio e menus. Conectar via BLE aqui ocupa a única conexão Bluetooth do controle e serve apenas para outros apps sem suporte nativo." data-i18n-title="rowBleTitle">
+          <div class="device-row" id="rowBle" title="In Zwift, pair Zwift Play directly in the game (Controls) to keep steering, braking, and menus. Connecting via BLE here holds the controller's only Bluetooth link and is meant for other apps without native support." data-i18n-title="rowBleTitle">
             <div class="device-icon-wrap">
               <span class="status-dot" id="dotBle"></span>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -410,17 +418,17 @@
               </svg>
             </div>
             <div class="device-meta">
-              <div class="device-name" data-i18n="devBle">Zwift Play / Click (BLE opcional)</div>
-              <div class="device-desc" id="txtBle">No Zwift, pareie direto no jogo · BLE só p/ outros apps</div>
+              <div class="device-name" data-i18n="devBle">Zwift Play / Click (optional BLE)</div>
+              <div class="device-desc" id="txtBle">In Zwift, pair in-game · BLE only for other apps</div>
             </div>
-            <button id="btnBleToggle" class="soft-action-btn">Conectar</button>
+            <button id="btnBleToggle" class="soft-action-btn">Connect</button>
           </div>
         </div>
 
         <!-- RODAPÉ DE GRAVAÇÃO -->
         <div class="recording-strip neu-inset">
           <span id="recStripDot" class="rec-mini-dot"></span>
-          <span id="txtRecordingStatus">Pronto para gravar treino (atalho <kbd>L</kbd>)</span>
+          <span id="txtRecordingStatus">Ready to record workout (shortcut <kbd>L</kbd>)</span>
         </div>
       </section>
     </main>
@@ -430,28 +438,131 @@
       <div class="neu-card logs-card">
         <div class="logs-toolbar">
           <div class="card-title-group">
-            <span class="eyebrow" data-i18n="eyebrowLiveDiag">Diagnóstico ao Vivo</span>
-            <h2 data-i18n="titleLogs">Logs do Sistema &amp; Eventos</h2>
+            <span class="eyebrow" data-i18n="eyebrowLiveDiag">Live Diagnostics</span>
+            <h2 data-i18n="titleLogs">System Logs &amp; Events</h2>
           </div>
 
           <div class="logs-controls">
             <div class="segmented-well neu-inset" id="logFilterGroup">
-              <button type="button" class="seg-pill active" data-filter="all" data-i18n="filterAll">Todos</button>
+              <button type="button" class="seg-pill active" data-filter="all" data-i18n="filterAll">All</button>
               <button type="button" class="seg-pill" data-filter="info">Info</button>
-              <button type="button" class="seg-pill" data-filter="warn" data-i18n="filterWarn">Avisos / Erros</button>
+              <button type="button" class="seg-pill" data-filter="warn" data-i18n="filterWarn">Warnings / Errors</button>
             </div>
 
             <div class="search-well neu-inset">
-              <input id="logSearchInput" type="search" placeholder="Filtrar logs..." data-i18n-placeholder="filterLogsPlaceholder" aria-label="Filter logs" />
+              <input id="logSearchInput" type="search" placeholder="Filter logs..." data-i18n-placeholder="filterLogsPlaceholder" aria-label="Filter logs" />
             </div>
 
-            <button id="btnCopyLogs" class="soft-action-btn" data-i18n="btnCopy">Copiar</button>
+            <button id="btnCopyLogs" class="soft-action-btn" data-i18n="btnCopy">Copy</button>
           </div>
         </div>
 
         <div id="logStream" class="log-stream neu-inset" role="log" aria-live="polite"></div>
       </div>
     </section>
+    <!-- SETTINGS MODAL -->
+    <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+      <div class="neu-card settings-dialog">
+        <div class="card-head settings-head">
+          <div class="card-title-group">
+            <span class="eyebrow" data-i18n="eyebrowSettings">Trainer &amp; Bridge Settings</span>
+            <h2 id="settingsModalTitle" data-i18n="titleSettings">Settings</h2>
+          </div>
+          <button type="button" id="btnSettingsClose" class="icon-tile modal-close-btn" title="Close (Esc)" data-i18n-title="btnCloseEsc" aria-label="Close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+              <line x1="6" y1="6" x2="18" y2="18" />
+              <line x1="18" y1="6" x2="6" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <form id="settingsForm" class="settings-form">
+          <!-- Section 1: Trainer Grade Limits (live) -->
+          <div class="settings-section">
+            <div class="settings-section-head">
+              <span class="micro-label" data-i18n="secGradeLimits">Trainer Grade Limits (FE-C)</span>
+              <span class="soft-chip chip-live" data-i18n="badgeLive">Live</span>
+            </div>
+            <p class="settings-hint" data-i18n="hintGradeLimits">
+              Caps the grade sent to your trainer to match its maximum simulated incline (separate from Zwift Trainer Difficulty).
+            </p>
+
+            <div class="grade-presets" id="gradePresetRow">
+              <button type="button" class="grade-preset-btn" data-min="-5" data-max="7">7%</button>
+              <button type="button" class="grade-preset-btn" data-min="-10" data-max="12">12%</button>
+              <button type="button" class="grade-preset-btn" data-min="-10" data-max="16">16%</button>
+              <button type="button" class="grade-preset-btn" data-min="-10" data-max="20">20%</button>
+              <button type="button" class="grade-preset-btn" data-min="-15" data-max="25">25%</button>
+            </div>
+
+            <div class="settings-grid-2">
+              <label class="settings-field">
+                <span class="sf-lbl" data-i18n="lblMinGrade">Min grade (-25 to 0)</span>
+                <div class="sf-input-wrap neu-inset">
+                  <input id="setMinGrade" type="number" min="-25" max="0" step="0.1" value="-10.0" required />
+                  <span class="sf-unit">%</span>
+                </div>
+              </label>
+              <label class="settings-field">
+                <span class="sf-lbl" data-i18n="lblMaxGrade">Max grade (2 to 30)</span>
+                <div class="sf-input-wrap neu-inset">
+                  <input id="setMaxGrade" type="number" min="2" max="30" step="0.1" value="16.0" required />
+                  <span class="sf-unit">%</span>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <!-- Section 2: Direct Connect & ANT+ IDs (on restart) -->
+          <div class="settings-section">
+            <div class="settings-section-head">
+              <span class="micro-label" data-i18n="secNetworkAnt">Direct Connect &amp; ANT+ IDs</span>
+              <span class="soft-chip" data-i18n="badgeRestart">On restart</span>
+            </div>
+
+            <label class="settings-field">
+              <span class="sf-lbl" data-i18n="lblAdvertisedName">Direct Connect trainer name</span>
+              <div class="sf-input-wrap neu-inset">
+                <input id="setAdvertisedName" type="text" maxlength="48" placeholder="KICKR CORE 0001" />
+              </div>
+            </label>
+
+            <div class="settings-grid-2">
+              <label class="settings-field">
+                <div class="sf-lbl-row">
+                  <span class="sf-lbl" data-i18n="lblAntTrainerId">ANT+ Trainer ID (0 = auto)</span>
+                  <button type="button" id="btnUseCurrentTrainerId" class="sf-quick-link hidden"></button>
+                </div>
+                <div class="sf-input-wrap neu-inset">
+                  <input id="setAntTrainerId" type="number" min="0" max="65535" step="1" value="0" />
+                </div>
+              </label>
+              <label class="settings-field">
+                <div class="sf-lbl-row">
+                  <span class="sf-lbl" data-i18n="lblAntHrmId">ANT+ HRM ID (0 = auto)</span>
+                  <button type="button" id="btnUseCurrentHrmId" class="sf-quick-link hidden"></button>
+                </div>
+                <div class="sf-input-wrap neu-inset">
+                  <input id="setAntHrmId" type="number" min="0" max="65535" step="1" value="0" />
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <div id="settingsRestartBanner" class="settings-restart-banner hidden" data-i18n="restartNotice">
+            Network or ANT+ ID changes saved — restart ZwiftANT to apply.
+          </div>
+
+          <div class="settings-footer">
+            <button type="button" id="btnSettingsReset" class="soft-action-btn" data-i18n="btnResetDefaults">Reset defaults</button>
+            <div class="settings-footer-right">
+              <button type="button" id="btnSettingsCancel" class="soft-action-btn btn-muted" data-i18n="btnCancel">Cancel</button>
+              <button type="submit" id="btnSettingsSave" class="apply-pill settings-save-btn" data-i18n="btnSave">Save</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
   </div>
 
   <script src="/app.js"></script>

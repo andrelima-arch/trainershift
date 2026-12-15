@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 500" width="1240" height="500" role="img" aria-label="Zwift Paired Devices Setup">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#172033"/>
+      <stop offset="55%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#0D1321"/>
+    </linearGradient>
+    <linearGradient id="tileActive" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E3A5F"/>
+      <stop offset="100%" stop-color="#172542"/>
+    </linearGradient>
+    <linearGradient id="tileCtrl" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3B2518"/>
+      <stop offset="100%" stop-color="#261A14"/>
+    </linearGradient>
+    <linearGradient id="zwiftAccent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="55%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#4338CA"/>
+    </linearGradient>
+    <filter id="softShadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="rgba(0,0,0,0.38)"/>
+    </filter>
+  </defs>
+
+  <style>
+    .f { font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Inter", Roboto, Helvetica, Arial, sans-serif; }
+    .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: 1px; }
+    .h1 { font-size: 22px; font-weight: 700; }
+    .lbl { font-size: 11.5px; font-weight: 700; letter-spacing: 0.8px; }
+    .dev { font-size: 21px; font-weight: 800; }
+    .tag { font-size: 12.5px; font-weight: 600; }
+    .tip { font-size: 13px; font-weight: 500; }
+  </style>
+
+  <!-- Outer Frame -->
+  <rect x="2" y="2" width="1236" height="496" rx="22" fill="url(#bgGrad)" stroke="#2A3650" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <rect x="34" y="28" width="44" height="44" rx="13" fill="url(#zwiftAccent)"/>
+  <g transform="translate(44, 38)" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2 8.5a15 15 0 0 1 20 0"/>
+    <path d="M5.5 12.2a10 10 0 0 1 13 0"/>
+    <path d="M9 15.8a5 5 0 0 1 6 0"/>
+    <circle cx="12" cy="19.5" r="1.4" fill="#FFFFFF" stroke="none"/>
+  </g>
+  <text x="92" y="45" class="f eyebrow" fill="#38BDF8">PASSO 2 · DENTRO DO ZWIFT</text>
+  <text x="92" y="69" class="f h1" fill="#F8FAFC">Dispositivos Pareados — Selecione o Rolo de Wi-Fi / Rede</text>
+
+  <rect x="1006" y="34" width="200" height="32" rx="16" fill="rgba(16, 185, 129, 0.14)" stroke="rgba(16, 185, 129, 0.55)" stroke-width="1.2"/>
+  <circle cx="1028" cy="50" r="5" fill="#10B981"/>
+  <text x="1042" y="54.5" class="f tag" fill="#6EE7B7">Direct Connect / mDNS</text>
+
+  <!-- ROW 1: Power, Cadence, Resistance (3 equal cards: w=374, gap=25, x=34, 433, 832) -->
+  <!-- Tile 1: Power Source -->
+  <g filter="url(#softShadow)">
+    <rect x="34" y="96" width="374" height="148" rx="18" fill="url(#tileActive)" stroke="#38BDF8" stroke-width="2"/>
+  </g>
+  <text x="56" y="126" class="f lbl" fill="#93C5FD">POTÊNCIA (POWER)</text>
+  <rect x="344" y="110" width="44" height="44" rx="12" fill="rgba(56, 189, 248, 0.16)" stroke="rgba(56, 189, 248, 0.5)" stroke-width="1"/>
+  <g transform="translate(354, 120)" fill="none" stroke="#38BDF8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2 8.5a15 15 0 0 1 20 0"/>
+    <path d="M5.5 12.2a10 10 0 0 1 13 0"/>
+    <path d="M9 15.8a5 5 0 0 1 6 0"/>
+    <circle cx="12" cy="19.5" r="1.4" fill="#38BDF8" stroke="none"/>
+  </g>
+  <text x="56" y="176" class="f dev" fill="#FFFFFF">KICKR CORE 0001</text>
+  <circle cx="63" cy="212" r="5" fill="#10B981"/>
+  <text x="76" y="216.5" class="f tag" fill="#A7F3D0">Wi-Fi / Rede · Conectado</text>
+
+  <!-- Tile 2: Cadence -->
+  <g filter="url(#softShadow)">
+    <rect x="433" y="96" width="374" height="148" rx="18" fill="url(#tileActive)" stroke="#38BDF8" stroke-width="2"/>
+  </g>
+  <text x="455" y="126" class="f lbl" fill="#93C5FD">CADÊNCIA (CADENCE)</text>
+  <rect x="743" y="110" width="44" height="44" rx="12" fill="rgba(56, 189, 248, 0.16)" stroke="rgba(56, 189, 248, 0.5)" stroke-width="1"/>
+  <g transform="translate(753, 120)" fill="none" stroke="#38BDF8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2 8.5a15 15 0 0 1 20 0"/>
+    <path d="M5.5 12.2a10 10 0 0 1 13 0"/>
+    <path d="M9 15.8a5 5 0 0 1 6 0"/>
+    <circle cx="12" cy="19.5" r="1.4" fill="#38BDF8" stroke="none"/>
+  </g>
+  <text x="455" y="176" class="f dev" fill="#FFFFFF">KICKR CORE 0001</text>
+  <circle cx="462" cy="212" r="5" fill="#10B981"/>
+  <text x="475" y="216.5" class="f tag" fill="#A7F3D0">Wi-Fi / Rede · Conectado</text>
+
+  <!-- Tile 3: Resistance / Controllable -->
+  <g filter="url(#softShadow)">
+    <rect x="832" y="96" width="374" height="148" rx="18" fill="url(#tileActive)" stroke="#38BDF8" stroke-width="2"/>
+  </g>
+  <text x="854" y="126" class="f lbl" fill="#93C5FD">CONTROLÁVEL (RESISTANCE)</text>
+  <rect x="1142" y="110" width="44" height="44" rx="12" fill="rgba(56, 189, 248, 0.16)" stroke="rgba(56, 189, 248, 0.5)" stroke-width="1"/>
+  <g transform="translate(1152, 120)" fill="none" stroke="#38BDF8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2 8.5a15 15 0 0 1 20 0"/>
+    <path d="M5.5 12.2a10 10 0 0 1 13 0"/>
+    <path d="M9 15.8a5 5 0 0 1 6 0"/>
+    <circle cx="12" cy="19.5" r="1.4" fill="#38BDF8" stroke="none"/>
+  </g>
+  <text x="854" y="176" class="f dev" fill="#FFFFFF">KICKR CORE 0001</text>
+  <circle cx="861" cy="212" r="5" fill="#10B981"/>
+  <text x="874" y="216.5" class="f tag" fill="#A7F3D0">Wi-Fi / Rede · Conectado</text>
+
+  <!-- ROW 2: Heart Rate (left, w=574) + Controls (right, w=574, gap=24) -->
+  <!-- Tile 4: Heart Rate -->
+  <g filter="url(#softShadow)">
+    <rect x="34" y="266" width="574" height="136" rx="18" fill="#1A2438" stroke="#334155" stroke-width="1.6"/>
+  </g>
+  <text x="56" y="296" class="f lbl" fill="#FDA4AF">FREQ. CARDÍACA (OPCIONAL)</text>
+  <rect x="544" y="282" width="44" height="44" rx="12" fill="rgba(244, 63, 94, 0.14)" stroke="rgba(244, 63, 94, 0.45)" stroke-width="1"/>
+  <g transform="translate(554, 292)" fill="none" stroke="#FB7185" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2 8.5a15 15 0 0 1 20 0"/>
+    <path d="M5.5 12.2a10 10 0 0 1 13 0"/>
+    <path d="M9 15.8a5 5 0 0 1 6 0"/>
+    <circle cx="12" cy="19.5" r="1.4" fill="#FB7185" stroke="none"/>
+  </g>
+  <text x="56" y="342" class="f dev" fill="#F8FAFC">KICKR CORE 0001</text>
+  <circle cx="63" cy="374" r="5" fill="#10B981"/>
+  <text x="76" y="378.5" class="f tag" fill="#CBD5E1">Wi-Fi / Rede · Via ANT+ HRM</text>
+
+  <!-- Tile 5: Controls (Zwift Play / Click) -->
+  <g filter="url(#softShadow)">
+    <rect x="632" y="266" width="574" height="136" rx="18" fill="url(#tileCtrl)" stroke="#F97316" stroke-width="2"/>
+  </g>
+  <text x="654" y="296" class="f lbl" fill="#FDBA74">CONTROLES (RECOMENDADO)</text>
+  <rect x="1142" y="282" width="44" height="44" rx="12" fill="rgba(249, 115, 22, 0.16)" stroke="rgba(249, 115, 22, 0.55)" stroke-width="1"/>
+  <g transform="translate(1152, 292)" fill="none" stroke="#FB923C" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/>
+  </g>
+  <text x="654" y="342" class="f dev" fill="#FFFFFF">Zwift Play / Zwift Click</text>
+  <circle cx="661" cy="374" r="5" fill="#F97316"/>
+  <text x="674" y="378.5" class="f tag" fill="#FED7AA">Bluetooth · Pareie direto no Zwift (HUD + Direção)</text>
+
+  <!-- Footer Tip Bar -->
+  <rect x="34" y="424" width="1172" height="48" rx="13" fill="rgba(37, 99, 235, 0.14)" stroke="rgba(56, 189, 248, 0.35)" stroke-width="1.2"/>
+  <rect x="48" y="435" width="56" height="26" rx="8" fill="#2563EB"/>
+  <text x="76" y="452.5" text-anchor="middle" class="f lbl" fill="#FFFFFF">DICA</text>
+  <text x="118" y="453" class="f tip" fill="#E2E8F0">Sempre escolha o rolo com o ícone de Wi-Fi / Rede (não o ANT+ direto) para o Zwift ativar a Marcha Virtual via ZwiftANT.</text>
+</svg>

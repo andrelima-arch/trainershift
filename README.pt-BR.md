@@ -4,7 +4,23 @@
 
 Aplicativo nativo em **Rust** (binário único para Windows) que conecta qualquer **smart trainer ANT+ FE-C** (e opcionalmente um monitor cardíaco ANT+ HRM) ao **Zwift** rodando no mesmo PC, habilitando **Marcha Virtual nativa** via Direct Connect.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/cockpit-pt-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/cockpit-pt-light.png">
+    <img alt="Interface Desktop do ZwiftANT — Cockpit de Marcha Virtual" src="docs/images/cockpit-pt-light.png" width="100%">
+  </picture>
+</p>
+
 ## Como funciona
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-pt-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/architecture-pt-light.svg">
+    <img alt="Arquitetura do ZwiftANT — ANT+ FE-C para Zwift Direct Connect" src="docs/images/architecture-pt-light.svg" width="100%">
+  </picture>
+</p>
 
 1. **Smart Trainer ⇄ ZwiftANT (ANT+ FE-C via dongle USB):**
    - Lê potência, cadência e velocidade de qualquer rolo compatível com **ANT+ FE-C** (Device Type `17`) usando um **ANT USB Stick 2 / USB-m**.
@@ -26,20 +42,54 @@ Aplicativo nativo em **Rust** (binário único para Windows) que conecta qualque
 - **Rolos suportados:** qualquer smart trainer **ANT+ FE-C** com dongle ANT+ USB (`0x0FCF:0x1008` / `0x1009`). Rolos somente Bluetooth (sem ANT+ FE-C) não são suportados.
 - **Apenas Simulação + Marcha Virtual:** modo ERG (treinos estruturados por watts fixos) não é ativado.
 
-## Como usar (executável pronto)
+## Tutorial Passo a Passo
 
-1. Baixe o `zwift-ant.exe` na página de [Releases](https://github.com/andrelima-arch/zwift-ant/releases).
-2. Coloque o `zwift-ant.exe` em uma **pasta própria** (por exemplo `C:\ZwiftANT\`). O app é **portátil**: salva `zwift-ant.json` e `logs/` dentro da própria pasta, sem espalhar arquivos pelo PC.
-3. Plugue o dongle ANT+ USB (funciona com o driver oficial `libusb0` ou WinUSB via Zadig).
-4. Certifique-se de que o **Bonjour** está instalado (o próprio Zwift já instala no Windows; `mdns-sd` atua como fallback).
-5. Execute o `zwift-ant.exe` e pareie o rolo de rede dentro do Zwift.
+### Passo 1 — Baixar, plugar o ANT+ e abrir o ZwiftANT
+
+1. Baixe o `zwift-ant.exe` na página de [Releases](https://github.com/andrelima-arch/zwift-ant/releases) e coloque-o em uma **pasta própria** (por exemplo `C:\ZwiftANT\`). O app é **portátil**: salva `zwift-ant.json` e `logs/` dentro dessa pasta.
+2. Plugue seu **dongle ANT+ USB** (funciona com o driver oficial `libusb0` ou WinUSB via Zadig) e verifique se o **Bonjour** está instalado (o próprio Zwift já instala no Windows; `mdns-sd` atua como fallback).
+3. Execute o `zwift-ant.exe` e dê algumas pedaladas para acordar o rolo. Confira se **ANT+ USB** e **Smart Trainer FE-C** ficaram verdes e se **Zwift (Wi-Fi / Rede)** está pronto para parear (`Pareie "KICKR CORE 0001"`).
+   - Quer testar sem subir na bike? Ative a chave **Simulador**.
 
 > **Aviso do Windows SmartScreen:** por ser um executável sem assinatura digital comercial, o Windows pode exibir "Editor desconhecido" na primeira execução. Clique em **Mais informações → Executar assim mesmo**, ou compile direto do código-fonte abaixo.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/tutorial-step1-pt-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/tutorial-step1-pt-light.png">
+    <img alt="Passo 1 — Confira ANT+ USB, Smart Trainer FE-C e status do Direct Connect" src="docs/images/tutorial-step1-pt-light.png" width="100%">
+  </picture>
+</p>
+
+### Passo 2 — Parear o rolo de rede dentro do Zwift
+
+Abra o **Zwift** e acesse a tela **Dispositivos Pareados (Paired Devices)**:
+- Selecione **`KICKR CORE 0001`** com o ícone de **Wi-Fi / Rede** (Direct Connect) em **Potência (Power)**, **Cadência (Cadence)** e **Controlável (Resistance)** (e opcionalmente em **Freq. Cardíaca** se usar cinta ANT+ HRM).
+- Em **Controles (Controls)**, pareie o **Zwift Play / Zwift Click** diretamente no Zwift via Bluetooth para manter direção, freio, menus e o HUD nativo de marchas funcionando.
+
+<p align="center">
+  <img alt="Passo 2 — Pareie KICKR CORE 0001 via Wi-Fi / Rede e o Zwift Play em Controles" src="docs/images/tutorial-step2-pt.svg" width="100%">
+</p>
+
+### Passo 3 — Trocar marchas virtuais e calibrar o Fator de Gear Ratio
+
+Após parear, o selo no topo fica verde (**Marcha Virtual Ativa**):
+1. **Troque as marchas (1–24):** use o **Zwift Play / Zwift Click** no jogo (recomendado), ou as teclas `←` / `→` (`[` / `]`) e os botões `−` / `+` na tela.
+2. **Calibre o Fator de Gear Ratio (`0.25×`–`4.00×`):** deixe a corrente da sua bike em uma marcha física silenciosa/alinhada e ajuste o fator (`0.75×` mais leve, `1.00×` neutro, `1.25×` mais pesado, ou valor customizado) para que a marcha 11 fique neutra no plano.
+3. **Acompanhe a resistência ao vivo:** o ZwiftANT sincroniza inclinação e peso direto do Zwift e envia `Pista Zwift + Ajuste Marcha = Alvo Rolo` em tempo real ao seu rolo FE-C.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/tutorial-step3-pt-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/tutorial-step3-pt-light.png">
+    <img alt="Passo 3 — Troque entre 24 marchas virtuais, calibre o Fator de Gear Ratio e acompanhe a resistência" src="docs/images/tutorial-step3-pt-light.png" width="100%">
+  </picture>
+</p>
 
 ### Modos de execução
 
 ```powershell
-# Padrão: janela desktop nativa (WebView2) com seletor de idioma PT / EN
+# Padrão: janela desktop nativa (WebView2) com seletor de idioma EN / PT
 .\zwift-ant.exe
 
 # Interface no terminal (TUI)
@@ -49,16 +99,22 @@ Aplicativo nativo em **Rust** (binário único para Windows) que conecta qualque
 .\zwift-ant.exe --headless
 ```
 
-Você pode ativar o **Simulador** na tela para testar toda a ponte com o Zwift sem subir na bike.
+### Temas Claro e Escuro
+
+A interface desktop e web conta com alternância de tema **Claro / Escuro** e seletor de idioma **EN / PT**:
+
+| Tema Claro | Tema Escuro |
+| :---: | :---: |
+| ![ZwiftANT Tema Claro](docs/images/cockpit-pt-light.png) | ![ZwiftANT Tema Escuro](docs/images/cockpit-pt-dark.png) |
 
 ## Configuração (`zwift-ant.json`)
 
 Criado automaticamente na pasta do executável ao alterar opções (veja [`zwift-ant.example.json`](zwift-ant.example.json)).
 
-Campos que podem ser ajustados manualmente se necessário:
-- `min_grade_pct` / `max_grade_pct`: limites de inclinação enviados ao rolo FE-C (padrão `-10.0` a `16.0`, faixa aceita `-25.0..=0.0` e `2.0..=30.0`). Ajuste conforme a inclinação máxima do seu rolo.
-- `preferred_ant_device_id` / `preferred_hrm_device_id`: fixa um ID ANT+ específico (`0` = detecção automática).
-- `advertised_name`: nome anunciado via Direct Connect (`"KICKR CORE 0001"` por padrão).
+Você pode ajustar diretamente no botão **Configurações (⚙️)** da interface (ou editar o `zwift-ant.json` manualmente):
+- `min_grade_pct` / `max_grade_pct`: limites de inclinação enviados ao rolo FE-C (padrão `-10.0` a `16.0`, faixa aceita `-25.0..=0.0` e `2.0..=30.0`, com presets rápidos para rolos de 7% / 12% / 16% / 20% / 25%). Aplicados **em tempo real**, sem reiniciar.
+- `preferred_ant_device_id` / `preferred_hrm_device_id`: fixa um ID ANT+ específico (`0` = detecção automática; aplica ao reiniciar).
+- `advertised_name`: nome anunciado via Direct Connect (`"KICKR CORE 0001"` por padrão; aplica ao reiniciar).
 
 ## Compilando do código-fonte
 

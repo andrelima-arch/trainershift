@@ -1,6 +1,6 @@
 //! Servidor HTTP + WebSocket (Axum) que serve a interface moderna embutida no executável.
 
-use crate::bridge::Bridge;
+use crate::bridge::{Bridge, SettingsUpdate};
 use crate::config::ControlMode;
 use crate::tui::TuiLogBuffer;
 use axum::extract::State;
@@ -32,6 +32,7 @@ pub fn router(state: WebState) -> Router {
         .route("/api/logs", get(api_logs))
         .route("/api/gear-factor", post(api_gear_factor))
         .route("/api/weight", post(api_weight))
+        .route("/api/settings", post(api_settings))
         .route("/api/control-mode", post(api_control_mode))
         .route("/api/simulator", post(api_simulator))
         .route("/api/hrm", post(api_hrm))
@@ -144,6 +145,38 @@ async fn api_weight(
                 req.bike_weight_kg,
                 req.use_custom_weight,
             )
+            .await,
+    )
+}
+
+#[derive(Deserialize)]
+struct SettingsReq {
+    #[serde(default)]
+    min_grade_pct: Option<f64>,
+    #[serde(default)]
+    max_grade_pct: Option<f64>,
+    #[serde(default)]
+    advertised_name: Option<String>,
+    #[serde(default)]
+    preferred_ant_device_id: Option<u16>,
+    #[serde(default)]
+    preferred_hrm_device_id: Option<u16>,
+}
+
+async fn api_settings(
+    State(state): State<WebState>,
+    Json(req): Json<SettingsReq>,
+) -> impl IntoResponse {
+    Json(
+        state
+            .bridge
+            .update_settings(SettingsUpdate {
+                min_grade_pct: req.min_grade_pct,
+                max_grade_pct: req.max_grade_pct,
+                advertised_name: req.advertised_name,
+                preferred_ant_device_id: req.preferred_ant_device_id,
+                preferred_hrm_device_id: req.preferred_hrm_device_id,
+            })
             .await,
     )
 }

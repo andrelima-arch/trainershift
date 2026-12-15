@@ -426,6 +426,21 @@ input:focus-visible {
   width: 42px;
 }
 
+.settings-tile {
+  position: relative;
+}
+
+.settings-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 2px var(--surface), 0 0 8px var(--warn-glow);
+}
+
 /* ==========================================================================
    CARDS NEUMÓRFICOS & GRID DO COCKPIT
    ========================================================================== */
@@ -1609,6 +1624,241 @@ kbd {
 }
 
 /* ==========================================================================
+   MODAL DE CONFIGURAÇÕES
+   ========================================================================== */
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.36);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+[data-theme="dark"] .modal-backdrop {
+  background: rgba(6, 9, 15, 0.64);
+}
+
+.settings-dialog {
+  width: 100%;
+  max-width: 520px;
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 20px 22px;
+  gap: 14px;
+  box-shadow:
+    0 24px 56px rgba(15, 23, 42, 0.32),
+    inset 1.5px 1.5px 2px var(--rim-light);
+}
+
+[data-theme="dark"] .settings-dialog {
+  box-shadow:
+    0 28px 64px rgba(0, 0, 0, 0.65),
+    inset 1px 1px 1px var(--rim-light);
+}
+
+.modal-close-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+}
+
+.modal-close-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.settings-section + .settings-section {
+  padding-top: 14px;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.settings-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.chip-live {
+  color: var(--ok);
+}
+
+.settings-hint {
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.grade-presets {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+}
+
+.grade-preset-btn {
+  padding: 7px 6px;
+  border: none;
+  border-radius: 12px;
+  background: var(--surface-raised);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: var(--neu-btn-shadow);
+  transition: all 0.16s ease;
+}
+
+.grade-preset-btn:hover {
+  transform: translateY(-1px);
+  color: var(--accent-solid);
+  box-shadow: var(--neu-btn-hover);
+}
+
+.grade-preset-btn.active {
+  background: var(--accent-grad);
+  color: #ffffff;
+  box-shadow: var(--accent-glow-sm);
+}
+
+.settings-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sf-lbl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sf-lbl {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.sf-quick-link {
+  border: none;
+  background: transparent;
+  color: var(--accent-solid);
+  font-family: inherit;
+  font-size: 0.7rem;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+}
+
+.sf-quick-link:hover {
+  text-decoration: underline;
+}
+
+.sf-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 14px;
+}
+
+.sf-input-wrap input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-strong);
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  outline: none;
+  user-select: text;
+}
+
+.sf-input-wrap input::placeholder {
+  color: var(--text-soft);
+  font-weight: 500;
+}
+
+.sf-unit {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-soft);
+  flex-shrink: 0;
+}
+
+.settings-restart-banner {
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #b45309;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+[data-theme="dark"] .settings-restart-banner {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.settings-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.settings-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.soft-action-btn.btn-muted {
+  color: var(--text-muted);
+}
+
+.soft-action-btn.btn-muted:hover {
+  background: var(--surface-well);
+  color: var(--text-strong);
+  box-shadow: var(--neu-btn-shadow);
+}
+
+.settings-save-btn {
+  padding: 8px 18px;
+  font-size: 0.78rem;
+}
+
+/* ==========================================================================
    RESPONSIVIDADE
    ========================================================================== */
 
@@ -1618,6 +1868,12 @@ kbd {
   }
 
   .factor-bottom {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .settings-grid-2 {
     grid-template-columns: 1fr;
   }
 }

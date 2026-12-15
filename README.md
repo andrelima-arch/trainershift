@@ -4,7 +4,23 @@
 
 Native single-binary **Rust** bridge (Windows) that connects any **ANT+ FE-C smart trainer** (and optional ANT+ heart rate monitor) to **Zwift** on the same PC, enabling **native Zwift Virtual Shifting** over Direct Connect.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/cockpit-en-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/cockpit-en-light.png">
+    <img alt="ZwiftANT Desktop UI — Virtual Shifting Cockpit" src="docs/images/cockpit-en-light.png" width="100%">
+  </picture>
+</p>
+
 ## How It Works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-en-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/architecture-en-light.svg">
+    <img alt="ZwiftANT Architecture — ANT+ FE-C to Zwift Direct Connect" src="docs/images/architecture-en-light.svg" width="100%">
+  </picture>
+</p>
 
 1. **Smart Trainer ⇄ ZwiftANT (ANT+ FE-C via USB dongle):**
    - Reads power, cadence, and speed from any standard ANT+ FE-C smart trainer (Device Type `17`) using an **ANT USB Stick 2 / USB-m**.
@@ -26,20 +42,54 @@ Native single-binary **Rust** bridge (Windows) that connects any **ANT+ FE-C sma
 - **Trainers:** Any **ANT+ FE-C** smart trainer with a USB ANT+ stick (`0x0FCF:0x1008` / `0x1009`). Bluetooth-only trainers (without ANT+ FE-C) are not supported.
 - **Simulation + Virtual Shifting only:** ERG mode (structured workout target watts) is intentionally not enabled.
 
-## Quick Start (Pre-built Binary)
+## Quick Start Tutorial
 
-1. Download `zwift-ant.exe` from the [Releases](https://github.com/andrelima-arch/zwift-ant/releases) page.
-2. Put `zwift-ant.exe` in its **own folder** (for example `C:\ZwiftANT\`). ZwiftANT is **portable**: it stores `zwift-ant.json` and `logs/` inside that folder and does not scatter files across your PC.
-3. Plug in your ANT+ USB stick (works with the official `libusb0` ANT+ driver or WinUSB via Zadig).
-4. Make sure **Bonjour** is installed (Zwift already installs it on Windows; `mdns-sd` is used as fallback).
-5. Run `zwift-ant.exe` and pair the network trainer inside Zwift.
+### Step 1 — Download, Plug In & Launch ZwiftANT
+
+1. Download `zwift-ant.exe` from the [Releases](https://github.com/andrelima-arch/zwift-ant/releases) page and place it in its **own folder** (for example `C:\ZwiftANT\`). ZwiftANT is **portable**: it keeps `zwift-ant.json` and `logs/` inside that folder.
+2. Plug in your **ANT+ USB stick** (works with the official `libusb0` ANT+ driver or WinUSB via Zadig) and make sure **Bonjour** is installed (Zwift already installs it on Windows; `mdns-sd` acts as fallback).
+3. Run `zwift-ant.exe` and pedal a couple of strokes to wake your trainer. Confirm that **ANT+ USB** and **Smart Trainer FE-C** show green status dots and that **Zwift (Wi-Fi / Network)** is ready to pair (`Pair "KICKR CORE 0001"`).
+   - Want to test without getting on the bike? Flip the **Simulator** switch on.
 
 > **Windows SmartScreen notice:** Because the release binary is unsigned, Windows Defender SmartScreen may display an "Unknown publisher" prompt on first run. Click **More info → Run anyway**, or build from source below.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/tutorial-step1-en-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/tutorial-step1-en-light.png">
+    <img alt="Step 1 — Verify ANT+ USB, Smart Trainer FE-C and Direct Connect status" src="docs/images/tutorial-step1-en-light.png" width="100%">
+  </picture>
+</p>
+
+### Step 2 — Pair the Network Trainer in Zwift
+
+Open **Zwift** and go to the **Paired Devices** screen:
+- Select **`KICKR CORE 0001`** with the **Wi-Fi / Network** icon (Direct Connect) for **Power Source**, **Cadence**, and **Resistance / Controllable** (and optionally **Heart Rate** if you use an ANT+ HRM).
+- For **Controls**, pair your **Zwift Play / Zwift Click** directly inside Zwift over Bluetooth so steering, braking, menu buttons, and the native gear HUD all work normally.
+
+<p align="center">
+  <img alt="Step 2 — Pair KICKR CORE 0001 via Wi-Fi / Network and Zwift Play in Controls" src="docs/images/tutorial-step2-en.svg" width="100%">
+</p>
+
+### Step 3 — Shift Virtually & Calibrate Your Gear Ratio Factor
+
+Once paired, the top badge turns green (**Virtual Shifting Active**):
+1. **Shift gears (1–24):** Use **Zwift Play / Zwift Click** in-game (recommended), or `←` / `→` (`[` / `]`) keys and on-screen `−` / `+` buttons.
+2. **Calibrate Gear Ratio Factor (`0.25×`–`4.00×`):** Pick a comfortable, straight-chainline physical gear on your bike, then tune the factor (`0.75×` easier, `1.00×` neutral, `1.25×` harder, or any custom value) so gear 11 feels neutral on flat roads.
+3. **Check live resistance:** ZwiftANT syncs your course grade and weight automatically from Zwift and sends `Zwift Grade + Gear Offset = Trainer Target` to your FE-C trainer in real time.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/tutorial-step3-en-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/tutorial-step3-en-light.png">
+    <img alt="Step 3 — Shift 24 virtual gears, calibrate Gear Ratio Factor and monitor live resistance" src="docs/images/tutorial-step3-en-light.png" width="100%">
+  </picture>
+</p>
 
 ### Run Modes
 
 ```powershell
-# Default: native desktop window (WebView2) with PT / EN switcher
+# Default: native desktop window (WebView2) with EN / PT switcher
 .\zwift-ant.exe
 
 # Terminal cockpit UI (TUI)
@@ -49,16 +99,22 @@ Native single-binary **Rust** bridge (Windows) that connects any **ANT+ FE-C sma
 .\zwift-ant.exe --headless
 ```
 
-You can enable **Simulator** mode in the UI to test the full Zwift bridge without getting on the bike.
+### Light & Dark Themes
+
+The desktop and web cockpit includes a built-in **Light / Dark** theme toggle and **EN / PT** language switcher:
+
+| Light Theme | Dark Theme |
+| :---: | :---: |
+| ![ZwiftANT Light Theme](docs/images/cockpit-en-light.png) | ![ZwiftANT Dark Theme](docs/images/cockpit-en-dark.png) |
 
 ## Configuration (`zwift-ant.json`)
 
 Created automatically next to `zwift-ant.exe` when you change settings (see [`zwift-ant.example.json`](zwift-ant.example.json)).
 
-Key fields you can customize manually if needed:
-- `min_grade_pct` / `max_grade_pct`: Trainer grade limits sent over ANT+ FE-C (defaults: `-10.0` to `16.0`, accepted range `-25.0..=0.0` and `2.0..=30.0`). Adjust to match your trainer's max incline.
-- `preferred_ant_device_id` / `preferred_hrm_device_id`: Lock to a specific ANT+ device ID (`0` = auto-detect).
-- `advertised_name`: Direct Connect name advertised to Zwift (`"KICKR CORE 0001"` by default).
+You can adjust these directly in the **Settings (⚙️)** modal in the UI (or edit `zwift-ant.json` manually):
+- `min_grade_pct` / `max_grade_pct`: Trainer grade limits sent over ANT+ FE-C (defaults: `-10.0` to `16.0`, accepted range `-25.0..=0.0` and `2.0..=30.0`, with quick presets for 7% / 12% / 16% / 20% / 25% trainers). Applied **live** without restarting.
+- `preferred_ant_device_id` / `preferred_hrm_device_id`: Lock to a specific ANT+ device ID (`0` = auto-detect; takes effect on restart).
+- `advertised_name`: Direct Connect name advertised to Zwift (`"KICKR CORE 0001"` by default; takes effect on restart).
 
 ## Building from Source
 

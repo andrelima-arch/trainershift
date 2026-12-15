@@ -7,6 +7,38 @@ const LOGS_DIRNAME: &str = "logs";
 
 pub const DEFAULT_MIN_GRADE_PCT: f64 = -10.0;
 pub const DEFAULT_MAX_GRADE_PCT: f64 = 16.0;
+const MAX_ADVERTISED_NAME_BYTES: usize = 48;
+
+/// Sanitiza o nome anunciado via mDNS / Direct Connect:
+/// - remove caracteres de controle (incl. NUL) e pontos `.` (quebram rótulos DNS-SD)
+/// - colapsa espaços extras e trunca respeitando limite em bytes UTF-8 (<= 48 bytes, bem abaixo do teto de 63 bytes do DNS)
+/// - exige ao menos 1 caractere ASCII alfanumérico (senão volta ao padrão seguro)
+pub fn sanitize_advertised_name(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && *c != '.')
+        .collect();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    let mut out = String::new();
+    for ch in collapsed.chars() {
+        if out.len() + ch.len_utf8() > MAX_ADVERTISED_NAME_BYTES {
+            break;
+        }
+        out.push(ch);
+    }
+    let out = out.trim().to_string();
+
+    if !out.chars().any(|c| c.is_ascii_alphanumeric()) {
+        default_trainer_name()
+    } else {
+        out
+    }
+}
+
+fn normalize_zero(v: f64) -> f64 {
+    if v == 0.0 { 0.0 } else { v }
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -174,18 +206,16 @@ impl AppConfig {
             default_bike_weight_kg()
         };
         self.min_grade_pct = if self.min_grade_pct.is_finite() {
-            self.min_grade_pct.clamp(-25.0, 0.0)
+            normalize_zero(self.min_grade_pct.clamp(-25.0, 0.0))
         } else {
             default_min_grade_pct()
         };
         self.max_grade_pct = if self.max_grade_pct.is_finite() {
-            self.max_grade_pct.clamp(2.0, 30.0)
+            normalize_zero(self.max_grade_pct.clamp(2.0, 30.0))
         } else {
             default_max_grade_pct()
         };
-        if self.advertised_name.trim().is_empty() {
-            self.advertised_name = default_trainer_name();
-        }
+        self.advertised_name = sanitize_advertised_name(&self.advertised_name);
     }
 }
 
@@ -215,6 +245,28 @@ mod tests {
         cfg.sanitize();
         assert_eq!(cfg.min_grade_pct, DEFAULT_MIN_GRADE_PCT);
         assert_eq!(cfg.max_grade_pct, DEFAULT_MAX_GRADE_PCT);
+
+        // -0.0 é normalizado para +0.0 para não formatar "-0.0%"
+        cfg.min_grade_pct = -0.0;
+        cfg.sanitize();
+        assert!(!cfg.min_grade_pct.is_sign_negative());
+    }
+
+    #[test]
+    fn sanitize_advertised_name_handles_mdns_edge_cases() {
+        assert_eq!(sanitize_advertised_name("   "), "KICKR CORE 0001");
+        assert_eq!(sanitize_advertised_name("---..."), "KICKR CORE 0001");
+        assert_eq!(sanitize_advertised_name("🚴‍♂️🚴‍♀️"), "KICKR CORE 0001");
+        assert_eq!(
+            sanitize_advertised_name("  KICKR\0 CORE.\n 1234  "),
+            "KICKR CORE 1234"
+        );
+
+        // Respeita limite em bytes UTF-8 mesmo com caracteres multibyte (<= 48 bytes)
+        let long_utf8 = format!("KICKR {}", "é".repeat(40));
+        let sanitized = sanitize_advertised_name(&long_utf8);
+        assert!(sanitized.len() <= MAX_ADVERTISED_NAME_BYTES);
+        assert!(sanitized.starts_with("KICKR "));
     }
 
     #[test]

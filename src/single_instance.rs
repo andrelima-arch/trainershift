@@ -5,9 +5,9 @@
 //! do kernel (`Local\...`), liberado automaticamente pelo sistema mesmo em crash ou
 //! `taskkill`.
 
-pub const ALREADY_RUNNING_MESSAGE: &str = "Já existe outra instância do ZwiftANT aberta.\n\n\
-Feche a janela existente (ou encerre o processo zwift-ant.exe) antes de abrir outra, \
-para evitar conflito no dongle ANT+.";
+pub const ALREADY_RUNNING_MESSAGE: &str = "Another instance of ZwiftANT is already running.\n\n\
+Close the existing window (or stop the zwift-ant.exe process) before launching another one \
+to avoid ANT+ USB dongle conflicts.";
 
 /// Resultado da tentativa de assumir a instância principal.
 pub enum InstanceLock {
