@@ -111,6 +111,7 @@ const I18N = {
     bleHint: "No Zwift, pareie direto no jogo · BLE só p/ outros apps",
     bleConnect: "Conectar",
     logsEmpty: "Nenhum registro encontrado para o filtro atual.",
+    gearSourceDefault: "Padrão",
   },
   en: {
     pageTitle: "ZwiftANT — Virtual Shifting",
@@ -120,7 +121,7 @@ const I18N = {
     initializing: "Starting...",
     recordBtnTitle: "Record workout log to JSONL (Key L)",
     recordWorkout: "Record Ride",
-    langBtnTitle: "Switch language (PT / EN)",
+    langBtnTitle: "Switch language (EN / PT)",
     themeBtnTitle: "Toggle light / dark theme",
     eyebrowDrivetrain: "Virtual Drivetrain",
     titleVirtualGear: "Virtual Gear",
@@ -222,10 +223,11 @@ const I18N = {
     bleHint: "In Zwift, pair in-game · BLE only for other apps",
     bleConnect: "Connect",
     logsEmpty: "No log entries match the current filter.",
+    gearSourceDefault: "Default",
   },
 };
 
-let currentLang = "pt";
+let currentLang = "en";
 let latestState = null;
 let systemLogs = [];
 let activeTab = "cockpit";
@@ -236,7 +238,7 @@ let bleConfirmArmed = false;
 let bleConfirmTimer = null;
 
 function t(key, ...args) {
-  const dict = I18N[currentLang] || I18N.pt;
+  const dict = I18N[currentLang] || I18N.en;
   const val = dict[key];
   return typeof val === "function" ? val(...args) : val;
 }
@@ -246,15 +248,14 @@ function initLang() {
   if (saved === "pt" || saved === "en") {
     applyLang(saved);
   } else {
-    const browserLang = (navigator.language || "").toLowerCase();
-    applyLang(browserLang.startsWith("pt") ? "pt" : "en");
+    applyLang("en");
   }
 }
 
 function applyLang(lang) {
-  currentLang = lang === "en" ? "en" : "pt";
+  currentLang = lang === "pt" ? "pt" : "en";
   localStorage.setItem("zwiftant-lang", currentLang);
-  document.documentElement.lang = currentLang === "en" ? "en" : "pt-BR";
+  document.documentElement.lang = currentLang === "pt" ? "pt-BR" : "en";
   document.title = t("pageTitle");
 
   const langBtn = el("btnLang");
@@ -558,7 +559,12 @@ function render(state) {
   el("zwiftRatio").textContent = telemetry.zwift_gear_ratio.toFixed(2);
   el("factorInline").textContent = config.gear_factor.toFixed(2);
   el("effectiveRatio").textContent = telemetry.effective_gear_ratio.toFixed(2);
-  el("gearSourceBadge").textContent = telemetry.gear_source;
+  const rawGearSource = telemetry.gear_source || "Default";
+  const gearSourceLower = rawGearSource.toLowerCase();
+  el("gearSourceBadge").textContent =
+    gearSourceLower === "default" || gearSourceLower === "padrão"
+      ? t("gearSourceDefault")
+      : rawGearSource;
 
   const arc = el("gearArc");
   const gearProgress = gear / 24;

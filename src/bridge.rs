@@ -168,7 +168,7 @@ impl InternalState {
             last_zwift_rider_weight: None,
             last_zwift_bike_weight: None,
             zwift_gear_ratio: NEUTRAL_PHYSICAL_RATIO,
-            gear_source: "padrão".into(),
+            gear_source: "Default".into(),
             cum_crank_revs: 0,
             crank_rev_accum: 0.0,
             last_crank_event_1024: 0,

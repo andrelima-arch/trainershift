@@ -123,7 +123,7 @@ fn webview_data_dir() -> PathBuf {
     std::env::temp_dir().join("ZwiftANT-WebView2")
 }
 
-pub const WINDOW_TITLE: &str = "ZwiftANT — Marcha Virtual";
+pub const WINDOW_TITLE: &str = "ZwiftANT — Virtual Shifting";
 
 /// Oculta a janela de console preta se o executável foi aberto por duplo clique no Explorer.
 pub fn hide_console_if_standalone() {

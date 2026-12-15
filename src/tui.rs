@@ -214,7 +214,7 @@ async fn run_loop(
                                         factor_error = None;
                                     }
                                     _ => {
-                                        factor_error = Some("Digite um valor entre 0.25 e 4.00".into());
+                                        factor_error = Some("Enter a value between 0.25 and 4.00".into());
                                     }
                                 }
                             }
@@ -488,15 +488,15 @@ fn render_topbar(
     // Status global
     let d = &state.devices;
     let (st_txt, st_col) = if d.zwift_connected && d.zwift_virtual_shifting_active && d.trainer_connected {
-        ("● Marcha Virtual Ativa", C_GREEN)
+        ("● Virtual Shifting Active", C_GREEN)
     } else if d.zwift_connected && d.trainer_connected {
-        ("● Zwift + Rolo Conectados", C_GREEN)
+        ("● Zwift + Trainer Connected", C_GREEN)
     } else if d.trainer_connected {
-        ("● Rolo OK · Aguardando Zwift", C_YELLOW)
+        ("● Trainer OK · Waiting for Zwift", C_YELLOW)
     } else if d.ant_stick_detected {
-        ("● ANT+ OK · Buscando Rolo", C_YELLOW)
+        ("● ANT+ OK · Searching Trainer", C_YELLOW)
     } else {
-        ("● Aguardando ANT+ USB", C_RED)
+        ("● Waiting for ANT+ USB", C_RED)
     };
     frame.render_widget(
         Paragraph::new(Span::styled(
@@ -511,7 +511,7 @@ fn render_topbar(
     let rec = &state.recording;
     let rec_widget = if rec.active && rec.error.is_some() {
         Paragraph::new(Span::styled(
-            " ! REC ERRO [L] ",
+            " ! REC ERR [L] ",
             Style::default()
                 .bg(C_YELLOW)
                 .fg(C_BG)
@@ -531,7 +531,7 @@ fn render_topbar(
         .alignment(Alignment::Right)
     } else {
         Paragraph::new(Span::styled(
-            " ○ Gravar Treino [L] ",
+            " ○ Record Ride [L] ",
             Style::default().bg(C_CARD_ALT).fg(C_TEXT),
         ))
         .alignment(Alignment::Right)
@@ -600,7 +600,7 @@ fn render_gear_hero(frame: &mut Frame, area: Rect, state: &UiStateSnapshot, hits
     let block = Block::default()
         .title(Line::from(vec![
             Span::styled(
-                " MARCHA VIRTUAL ",
+                " VIRTUAL GEAR ",
                 Style::default().fg(C_MUTED).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
@@ -691,17 +691,17 @@ fn render_gear_hero(frame: &mut Frame, area: Rect, state: &UiStateSnapshot, hits
             format!("{:.2}", t.zwift_gear_ratio),
             Style::default().fg(C_TEXT).add_modifier(Modifier::BOLD),
         ),
-        Span::styled(" × Fator ", Style::default().fg(C_MUTED)),
+        Span::styled(" × Factor ", Style::default().fg(C_MUTED)),
         Span::styled(
             format!("{:.2}", c.gear_factor),
             Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD),
         ),
-        Span::styled(" = Relação ", Style::default().fg(C_MUTED)),
+        Span::styled(" = Ratio ", Style::default().fg(C_MUTED)),
         Span::styled(
             format!("{:.2}", t.effective_gear_ratio),
             Style::default().fg(C_ORANGE_SOFT).add_modifier(Modifier::BOLD),
         ),
-        Span::styled("  (neutro 2.22)", Style::default().fg(C_DIM)),
+        Span::styled("  (neutral 2.22)", Style::default().fg(C_DIM)),
     ]))
     .alignment(Alignment::Center);
     frame.render_widget(ratio_line, rows[1]);
@@ -732,7 +732,7 @@ fn render_telemetry_panel(frame: &mut Frame, area: Rect, state: &UiStateSnapshot
     let t = &state.telemetry;
     let c = &state.config;
 
-    let block = card_block("TELEMETRIA & RESISTÊNCIA", false);
+    let block = card_block("TELEMETRY & RESISTANCE", false);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -768,7 +768,7 @@ fn render_telemetry_panel(frame: &mut Frame, area: Rect, state: &UiStateSnapshot
 
     frame.render_widget(
         Paragraph::new(vec![
-            Line::from(Span::styled("CADÊNCIA", Style::default().fg(C_MUTED))),
+            Line::from(Span::styled("CADENCE", Style::default().fg(C_MUTED))),
             Line::from(vec![
                 Span::styled(
                     format!("{}", t.cadence_rpm),
@@ -783,7 +783,7 @@ fn render_telemetry_panel(frame: &mut Frame, area: Rect, state: &UiStateSnapshot
 
     frame.render_widget(
         Paragraph::new(vec![
-            Line::from(Span::styled("VELOCIDADE", Style::default().fg(C_MUTED))),
+            Line::from(Span::styled("SPEED", Style::default().fg(C_MUTED))),
             Line::from(vec![
                 Span::styled(
                     format!("{:.1}", t.speed_kmh),
@@ -808,11 +808,11 @@ fn render_telemetry_panel(frame: &mut Frame, area: Rect, state: &UiStateSnapshot
     // Linha 3: Breakdown claro de Inclinação -> Resistência do rolo FE-C
     let offset = t.gear_grade_offset_pct;
     let (offset_tag, offset_col) = if offset.abs() < 0.05 {
-        ("neutro", C_MUTED)
+        ("neutral", C_MUTED)
     } else if offset > 0.0 {
-        ("peso", C_ORANGE_SOFT)
+        ("harder", C_ORANGE_SOFT)
     } else {
-        ("alívio", C_CYAN)
+        ("easier", C_CYAN)
     };
 
     let target_str = match c.control_mode {
@@ -823,17 +823,17 @@ fn render_telemetry_panel(frame: &mut Frame, area: Rect, state: &UiStateSnapshot
     let breakdown = Paragraph::new(vec![
         Line::from(""),
         Line::from(vec![
-            Span::styled("Pista Zwift ", Style::default().fg(C_MUTED)),
+            Span::styled("Zwift Grade ", Style::default().fg(C_MUTED)),
             Span::styled(
                 format!("{:+.1}%", t.zwift_grade_pct),
                 Style::default().fg(C_TEXT).add_modifier(Modifier::BOLD),
             ),
-            Span::styled("   +   Marcha ", Style::default().fg(C_MUTED)),
+            Span::styled("   +   Gear ", Style::default().fg(C_MUTED)),
             Span::styled(
                 format!("{:+.1}% ({})", offset, offset_tag),
                 Style::default().fg(offset_col).add_modifier(Modifier::BOLD),
             ),
-            Span::styled("   =   Rolo ", Style::default().fg(C_MUTED)),
+            Span::styled("   =   Trainer ", Style::default().fg(C_MUTED)),
             Span::styled(
                 target_str,
                 Style::default().fg(C_ORANGE).add_modifier(Modifier::BOLD),
@@ -854,7 +854,7 @@ fn render_factor_panel(
     let block = Block::default()
         .title(Line::from(vec![
             Span::styled(
-                " FATOR DE GEAR RATIO ",
+                " GEAR RATIO FACTOR ",
                 Style::default().fg(C_MUTED).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
@@ -931,7 +931,7 @@ fn render_factor_panel(
         .split(rows[3]);
 
     let custom_btn = Paragraph::new(Span::styled(
-        " [G] Definir valor ",
+        " [G] Custom value ",
         Style::default()
             .bg(C_CARD_ALT)
             .fg(C_CYAN)
@@ -941,8 +941,8 @@ fn render_factor_panel(
     hits.btn_custom_factor = action_cols[0];
 
     let mode_txt = match c.control_mode {
-        ControlMode::SimulationGrade => "Simulação (%)",
-        ControlMode::BasicResistance => "Resist. Básica",
+        ControlMode::SimulationGrade => "Simulation (%)",
+        ControlMode::BasicResistance => "Basic Resist.",
     };
     let sim_span = if c.simulator_mode {
         Span::styled(
@@ -975,34 +975,34 @@ fn render_devices_panel(frame: &mut Frame, area: Rect, state: &UiStateSnapshot) 
             C_RED,
             d.ant_stick_error
                 .clone()
-                .unwrap_or_else(|| "Dongle ANT+ não detectado".into()),
+                .unwrap_or_else(|| "ANT+ dongle not detected".into()),
         )
     };
 
     let (tr_col, tr_txt) = if d.trainer_connected {
         let label = if c.simulator_mode {
-            "Simulador Virtual (ID #2026)".into()
+            "Virtual Simulator (ID #2026)".into()
         } else {
             format!("Smart Trainer FE-C (ID #{})", d.trainer_device_id)
         };
         (C_GREEN, label)
     } else if d.ant_stick_detected {
-        (C_YELLOW, "Buscando sinal ANT+ FE-C...".into())
+        (C_YELLOW, "Searching for ANT+ FE-C signal...".into())
     } else {
-        (C_DIM, "Aguardando dongle ANT+".into())
+        (C_DIM, "Waiting for ANT+ dongle".into())
     };
 
     let (zw_col, zw_txt) = if d.zwift_connected {
         let label = if d.zwift_virtual_shifting_active {
-            format!("Marcha Virtual ativa ({})", d.zwift_advertised_name)
+            format!("Virtual Shifting active ({})", d.zwift_advertised_name)
         } else {
-            format!("Conectado ({})", d.zwift_advertised_name)
+            format!("Connected ({})", d.zwift_advertised_name)
         };
         (C_GREEN, label)
     } else {
         (
             C_YELLOW,
-            format!("Pareie \"{}\" (Wi-Fi/Rede)", d.zwift_advertised_name),
+            format!("Pair \"{}\" (Wi-Fi/Network)", d.zwift_advertised_name),
         )
     };
 
@@ -1015,54 +1015,54 @@ fn render_devices_panel(frame: &mut Frame, area: Rect, state: &UiStateSnapshot) 
             if d.zwift_connected {
                 (
                     C_YELLOW,
-                    format!("BLE: {} (bloqueia no Zwift · [B] desconectar)", name),
+                    format!("BLE: {} (blocks Zwift · [B] disconnect)", name),
                 )
             } else {
                 (C_GREEN, format!("BLE: {}", name))
             }
         }
-        "scanning" => (C_YELLOW, "Escaneando Zwift Play/Click... ([B] cancelar)".into()),
-        "disconnecting" => (C_YELLOW, "Desconectando e liberando Bluetooth...".into()),
-        _ => (C_MUTED, "Pareie direto no Zwift (ou [B] BLE p/ outros apps)".into()),
+        "scanning" => (C_YELLOW, "Scanning Zwift Play/Click... ([B] cancel)".into()),
+        "disconnecting" => (C_YELLOW, "Disconnecting and releasing Bluetooth...".into()),
+        _ => (C_MUTED, "Pair in Zwift directly (or [B] BLE for other apps)".into()),
     };
 
     let (log_col, log_txt) = if rec.active {
         if let Some(ref err) = rec.error {
             (
                 C_YELLOW,
-                format!("Erro ao gravar ({}) — pare [L] e inicie de novo", err),
+                format!("Recording error ({}) — stop [L] and restart", err),
             )
         } else {
             (
                 C_RED,
                 format!(
-                    "Gravando {} ({} amostras)",
-                    rec.file_path.as_deref().unwrap_or("logs/treino.jsonl"),
+                    "Recording {} ({} samples)",
+                    rec.file_path.as_deref().unwrap_or("logs/workout.jsonl"),
                     rec.samples
                 ),
             )
         }
     } else if let Some(ref last) = rec.last_saved_file {
-        (C_GREEN, format!("Último salvo: {}", last))
+        (C_GREEN, format!("Last saved: {}", last))
     } else {
-        (C_MUTED, "Aperte [L] para gravar log do treino".into())
+        (C_MUTED, "Press [L] to record workout log".into())
     };
 
     let lines = vec![
         device_row(ant_col, "ANT+ USB   ", &ant_txt),
-        device_row(tr_col, "Rolo FE-C  ", &tr_txt),
+        device_row(tr_col, "FE-C Train ", &tr_txt),
         device_row(zw_col, "Zwift      ", &zw_txt),
         device_row(ble_col, "Zwift Play ", &ble_txt),
         Line::from(Span::styled(
             "────────────────────────────────────────",
             Style::default().fg(C_BORDER),
         )),
-        device_row(log_col, "Log Treino ", &log_txt),
+        device_row(log_col, "Ride Log   ", &log_txt),
     ];
 
     let p = Paragraph::new(lines)
         .wrap(Wrap { trim: true })
-        .block(card_block("DISPOSITIVOS & GRAVAÇÃO", false));
+        .block(card_block("DEVICES & RECORDING", false));
     frame.render_widget(p, area);
 }
 
@@ -1083,7 +1083,7 @@ fn render_logs_tab(
     logs: &[String],
     scroll_from_bottom: usize,
 ) {
-    let block = card_block("LOGS EM TEMPO REAL (↑/↓ rolar · End fim)", false);
+    let block = card_block("LIVE LOGS (↑/↓ scroll · End bottom)", false);
     let inner_height = block.inner(area).height as usize;
     let total = logs.len();
     let max_offset = total.saturating_sub(inner_height);
@@ -1124,12 +1124,12 @@ fn render_custom_factor_modal(
 
     let mut lines = vec![
         Line::from(Span::styled(
-            "Digite o novo Fator de Gear Ratio (0.25 a 4.00):",
+            "Enter the new Gear Ratio Factor (0.25 to 4.00):",
             Style::default().fg(C_MUTED),
         )),
         Line::from(""),
         Line::from(vec![
-            Span::styled("  Valor: ", Style::default().fg(C_MUTED)),
+            Span::styled("  Value: ", Style::default().fg(C_MUTED)),
             Span::styled(
                 format!(" {}_ ", input),
                 Style::default()
@@ -1145,14 +1145,14 @@ fn render_custom_factor_modal(
         lines.push(Line::from(Span::styled(err, Style::default().fg(C_RED))));
     } else {
         lines.push(Line::from(Span::styled(
-            "[Enter] Aplicar   ·   [Esc] Cancelar",
+            "[Enter] Apply   ·   [Esc] Cancel",
             Style::default().fg(C_DIM),
         )));
     }
 
     let modal = Paragraph::new(lines)
         .alignment(Alignment::Center)
-        .block(card_block("DEFINIR FATOR DE GEAR RATIO", true));
+        .block(card_block("SET GEAR RATIO FACTOR", true));
     frame.render_widget(modal, popup);
 }
 
@@ -1168,36 +1168,36 @@ fn render_footer(frame: &mut Frame, area: Rect, active_tab: usize) {
     let help = if active_tab == 0 {
         Line::from(vec![
             key_span("Tab/1-2"),
-            Span::raw(" Abas  "),
+            Span::raw(" Tabs  "),
             key_span("←/→"),
-            Span::raw(" Marcha  "),
+            Span::raw(" Gear  "),
             key_span("↑/↓"),
-            Span::raw(" Fator  "),
+            Span::raw(" Factor  "),
             key_span("G"),
-            Span::raw(" Digitar valor  "),
+            Span::raw(" Custom value  "),
             key_span("L"),
-            Span::raw(" Gravar Log  "),
+            Span::raw(" Record Log  "),
             key_span("M"),
-            Span::raw(" Modo  "),
+            Span::raw(" Mode  "),
             key_span("S"),
             Span::raw(" Sim  "),
             key_span("R"),
-            Span::raw(" Rebuscar  "),
+            Span::raw(" Rescan  "),
             key_span("Q"),
-            Span::raw(" Sair"),
+            Span::raw(" Quit"),
         ])
     } else {
         Line::from(vec![
             key_span("Tab/1-2"),
-            Span::raw(" Abas  "),
+            Span::raw(" Tabs  "),
             key_span("↑/↓ · PgUp/PgDn"),
-            Span::raw(" Rolar  "),
+            Span::raw(" Scroll  "),
             key_span("End"),
-            Span::raw(" Fim  "),
+            Span::raw(" Bottom  "),
             key_span("L"),
-            Span::raw(" Gravar Log  "),
+            Span::raw(" Record Log  "),
             key_span("Q"),
-            Span::raw(" Sair"),
+            Span::raw(" Quit"),
         ])
     };
 
