@@ -123,16 +123,23 @@ fn webview_data_dir() -> PathBuf {
     std::env::temp_dir().join("ZwiftANT-WebView2")
 }
 
+pub const WINDOW_TITLE: &str = "ZwiftANT — Marcha Virtual";
+
+/// Oculta a janela de console preta se o executável foi aberto por duplo clique no Explorer.
+pub fn hide_console_if_standalone() {
+    #[cfg(target_os = "windows")]
+    win_console::hide_owned_console_if_standalone();
+}
+
 /// Abre a janela nativa do ZwiftANT apontando para o servidor HTTP/WebSocket local.
 /// Bloqueia a thread principal até o usuário fechar a janela e então retorna com segurança.
 pub fn run_desktop_window(ui_port: u16) -> Result<()> {
-    #[cfg(target_os = "windows")]
-    win_console::hide_owned_console_if_standalone();
+    hide_console_if_standalone();
 
     let mut event_loop = EventLoop::new();
 
     let mut builder = WindowBuilder::new()
-        .with_title("ZwiftANT — Marcha Virtual")
+        .with_title(WINDOW_TITLE)
         .with_inner_size(LogicalSize::new(1240.0, 820.0))
         .with_min_inner_size(LogicalSize::new(940.0, 680.0))
         .with_resizable(true);

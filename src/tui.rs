@@ -509,7 +509,16 @@ fn render_topbar(
 
     // Botão / Indicador de Gravação de Log de Treino [L]
     let rec = &state.recording;
-    let rec_widget = if rec.active {
+    let rec_widget = if rec.active && rec.error.is_some() {
+        Paragraph::new(Span::styled(
+            " ! REC ERRO [L] ",
+            Style::default()
+                .bg(C_YELLOW)
+                .fg(C_BG)
+                .add_modifier(Modifier::BOLD),
+        ))
+        .alignment(Alignment::Right)
+    } else if rec.active {
         let mins = rec.elapsed_sec / 60;
         let secs = rec.elapsed_sec % 60;
         Paragraph::new(Span::styled(
@@ -1018,14 +1027,21 @@ fn render_devices_panel(frame: &mut Frame, area: Rect, state: &UiStateSnapshot) 
     };
 
     let (log_col, log_txt) = if rec.active {
-        (
-            C_RED,
-            format!(
-                "Gravando {} ({} amostras)",
-                rec.file_path.as_deref().unwrap_or("logs/treino.jsonl"),
-                rec.samples
-            ),
-        )
+        if let Some(ref err) = rec.error {
+            (
+                C_YELLOW,
+                format!("Erro ao gravar ({}) — pare [L] e inicie de novo", err),
+            )
+        } else {
+            (
+                C_RED,
+                format!(
+                    "Gravando {} ({} amostras)",
+                    rec.file_path.as_deref().unwrap_or("logs/treino.jsonl"),
+                    rec.samples
+                ),
+            )
+        }
     } else if let Some(ref last) = rec.last_saved_file {
         (C_GREEN, format!("Último salvo: {}", last))
     } else {

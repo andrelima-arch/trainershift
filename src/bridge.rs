@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 use tokio::sync::{RwLock, broadcast, mpsc, oneshot, watch};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 const MAX_LOG_LINES: usize = 60;
 
@@ -947,10 +947,14 @@ impl Bridge {
         let mut s = self.state.write().await;
         if s.recorder.is_active() {
             if let Some(path) = s.recorder.stop() {
-                info!("Log de treino salvo em: {}", path);
-                s.push_log(format!("Gravação finalizada → {}", path));
+                if let Some(err) = s.recorder.take_new_error() {
+                    warn!("Erro ao finalizar log de treino em {}: {}", path, err);
+                    s.push_log_line(format!("Erro ao finalizar gravação em {} ({})", path, err));
+                } else {
+                    info!("Log de treino salvo em: {}", path);
+                    s.push_log(format!("Gravação finalizada → {}", path));
+                }
             }
-            s.report_recording_error();
         } else {
             let gf = s.config.gear_factor;
             let rw = s.rider_weight_kg;
@@ -976,7 +980,11 @@ impl Bridge {
     pub async fn stop_recording_on_exit(&self) {
         let mut s = self.state.write().await;
         if let Some(path) = s.recorder.stop() {
-            info!("Log de treino finalizado ao sair: {}", path);
+            if let Some(err) = s.recorder.take_new_error() {
+                warn!("Erro ao finalizar log de treino ao sair ({}): {}", path, err);
+            } else {
+                info!("Log de treino finalizado ao sair: {}", path);
+            }
         }
     }
 

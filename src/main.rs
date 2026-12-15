@@ -1,9 +1,10 @@
+use tracing::{error, info};
+use tracing_subscriber::EnvFilter;
 use zwift_ant::bridge::Bridge;
 use zwift_ant::config::AppConfig;
+use zwift_ant::single_instance::{self, ALREADY_RUNNING_MESSAGE, InstanceLock};
 use zwift_ant::tui::TuiLogBuffer;
-use tracing::{error, info};
 use zwift_ant::{desktop, tui, web};
-use tracing_subscriber::EnvFilter;
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
@@ -11,6 +12,18 @@ fn main() -> anyhow::Result<()> {
         .iter()
         .any(|a| a == "--headless" || a == "--no-tui" || a == "--web");
     let use_tui = args.iter().any(|a| a == "--tui");
+
+    let _instance_guard = match single_instance::try_acquire() {
+        InstanceLock::Acquired(guard) => guard,
+        InstanceLock::AlreadyRunning => {
+            eprintln!("ZwiftANT: {ALREADY_RUNNING_MESSAGE}");
+            if !headless && !use_tui {
+                desktop::hide_console_if_standalone();
+                single_instance::notify_desktop_already_running(desktop::WINDOW_TITLE);
+            }
+            std::process::exit(1);
+        }
+    };
 
     let log_buffer = TuiLogBuffer::new();
     let env_filter =

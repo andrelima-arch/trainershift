@@ -1265,7 +1265,7 @@ fn run_ant_session(
     // 5. Configura Canal 1 como Slave RX para Monitor Cardíaco ANT+ HRM (Device Type 120, ex: Garmin Instinct 2)
     // Usa High-Priority curto (5s) + Low-Priority infinito (0xFF) para nunca interferir no Canal 0 do rolo!
     // Falha no HRM não encerra a sessão: o rolo continua funcionando sem a cinta.
-    let hrm_configured = configure_hrm_channel(transport, &mut parser, preferred_hrm_device_id)?;
+    let mut hrm_configured = configure_hrm_channel(transport, &mut parser, preferred_hrm_device_id)?;
 
     let mut hrm_channel_open = false;
     if hrm_configured && hrm_enabled_flag.load(Ordering::Relaxed) {
@@ -1275,6 +1275,8 @@ fn run_ant_session(
         if ok {
             info!("Canal 1 ANT+ HRM aberto (open={rc_h_open}) — procurando sensor cardíaco ANT+...");
         } else {
+            // Desativa HRM nesta sessão para o loop principal não reabrir o canal sem confirmação logo em seguida.
+            hrm_configured = false;
             warn!("Canal 1 ANT+ HRM não abriu (resposta {rc_h_open}); seguindo só com o rolo");
         }
     }

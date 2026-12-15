@@ -239,14 +239,30 @@ function render(state) {
   const recStripTxt = el("txtRecordingStatus");
 
   if (recording && recording.active) {
-    recBtn.classList.add("recording");
-    recTxt.textContent = `REC ${formatDuration(recording.elapsed_sec)} · ${recording.samples} pts`;
-    recStripDot.classList.add("active");
-    recStripTxt.textContent = `Gravando: ${recording.file_path || "logs/treino.jsonl"}`;
+    if (recording.error) {
+      recBtn.classList.remove("recording");
+      recBtn.classList.add("recording-error");
+      recTxt.textContent = `REC ERRO · ${recording.samples} pts`;
+      recStripDot.classList.remove("active");
+      recStripDot.classList.add("error");
+      const errMsg = `Erro na gravação: ${recording.error} — pare e inicie de novo`;
+      recStripTxt.textContent = errMsg;
+      recStripTxt.title = errMsg;
+    } else {
+      recBtn.classList.add("recording");
+      recBtn.classList.remove("recording-error");
+      recTxt.textContent = `REC ${formatDuration(recording.elapsed_sec)} · ${recording.samples} pts`;
+      recStripDot.classList.add("active");
+      recStripDot.classList.remove("error");
+      const recMsg = `Gravando: ${recording.file_path || "logs/treino.jsonl"}`;
+      recStripTxt.textContent = recMsg;
+      recStripTxt.title = recMsg;
+    }
   } else {
-    recBtn.classList.remove("recording");
+    recBtn.classList.remove("recording", "recording-error");
     recTxt.textContent = "Gravar Treino";
-    recStripDot.classList.remove("active");
+    recStripDot.classList.remove("active", "error");
+    recStripTxt.removeAttribute("title");
     if (recording && recording.last_saved_file) {
       recStripTxt.textContent = `Último log salvo: ${recording.last_saved_file}`;
     } else {
