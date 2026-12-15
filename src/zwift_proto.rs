@@ -117,7 +117,7 @@ pub fn zigzag_encode(n: i64) -> u64 {
 }
 
 fn push_varint_field(field_num: u32, val: u64, out: &mut Vec<u8>) {
-    encode_varint(((field_num as u64) << 3) | 0, out);
+    encode_varint((field_num as u64) << 3, out);
     encode_varint(val, out);
 }
 

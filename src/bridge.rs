@@ -12,7 +12,8 @@ use crate::ble_shifter::{BleShifterCommand, BleShifterEvent, spawn_ble_shifter_t
 use crate::config::{AppConfig, ControlMode};
 use crate::dircon::{DirConEvent, TelemetryFrame, start_dircon_server};
 use crate::physics::{
-    NEUTRAL_PHYSICAL_RATIO, PhysicsInput, compute_trainer_target, ratio_from_gear_index,
+    NEUTRAL_PHYSICAL_RATIO, PhysicsInput, clamp_gear, compute_trainer_target,
+    ratio_from_gear_index, shifted_gear,
 };
 use crate::session_log::{RecordingSnapshot, SampleRecord, SessionRecorder};
 use serde::Serialize;
@@ -190,10 +191,25 @@ impl InternalState {
     fn push_log(&mut self, msg: impl Into<String>) {
         let msg = msg.into();
         self.recorder.record_event(&msg);
+        self.push_log_line(msg);
+        self.report_recording_error();
+    }
+
+    fn push_log_line(&mut self, msg: String) {
         if self.logs.len() >= MAX_LOG_LINES {
             self.logs.pop_front();
         }
         self.logs.push_back(msg);
+    }
+
+    /// Mostra uma vez o primeiro erro de escrita da gravação (sem tentar gravá-lo).
+    fn report_recording_error(&mut self) {
+        if let Some(err) = self.recorder.take_new_error() {
+            self.push_log_line(format!(
+                "Erro ao gravar o treino ({}); gravação parada de escrever — pare e inicie de novo",
+                err
+            ));
+        }
     }
 
     fn record_second_tick(&mut self) {
@@ -228,6 +244,7 @@ impl InternalState {
                 zwift_connected: !self.connected_dircon_clients.is_empty(),
                 zwift_vs_active: self.zwift_virtual_shifting_active,
             });
+            self.report_recording_error();
         }
     }
 
@@ -245,8 +262,8 @@ impl InternalState {
         let mut seen_valid = false;
         let mut weight_changed = false;
 
-        if let Some(bw) = bike_kg {
-            if bw.is_finite() && (2.0..=50.0).contains(&bw) {
+        if let Some(bw) = bike_kg
+            && bw.is_finite() && (2.0..=50.0).contains(&bw) {
                 let bw = (bw * 10.0).round() / 10.0;
                 self.last_zwift_bike_weight = Some(bw);
                 seen_valid = true;
@@ -256,10 +273,9 @@ impl InternalState {
                     weight_changed = true;
                 }
             }
-        }
 
-        if let Some(rw) = rider_kg {
-            if rw.is_finite() && (30.0..=250.0).contains(&rw) {
+        if let Some(rw) = rider_kg
+            && rw.is_finite() && (30.0..=250.0).contains(&rw) {
                 let rw = (rw * 10.0).round() / 10.0;
                 self.last_zwift_rider_weight = Some(rw);
                 seen_valid = true;
@@ -269,7 +285,6 @@ impl InternalState {
                     weight_changed = true;
                 }
             }
-        }
 
         let mut ui_changed = weight_changed;
         if !self.config.use_custom_weight && seen_valid && self.weight_source != "Zwift" {
@@ -422,7 +437,7 @@ impl InternalState {
         if self.ble_controller_state != "connected" {
             return false;
         }
-        let next = ((self.virtual_gear as i16) + (delta as i16)).clamp(1, 24) as u8;
+        let next = shifted_gear(self.virtual_gear, delta);
         self.zwift_gear_ratio = ratio_from_gear_index(next);
         self.gear_source = "BLE".into();
         true
@@ -713,22 +728,21 @@ impl Bridge {
                             }
                             DirConEvent::ZwiftCommand { client_id, cmd } => {
                                 // Se outro cliente mais antigo mandar comando após novo handshake, ignora
-                                if let Some(active_id) = s.active_vs_client {
-                                    if active_id != client_id && s.connected_dircon_clients.contains(&active_id) {
+                                if let Some(active_id) = s.active_vs_client
+                                    && active_id != client_id && s.connected_dircon_clients.contains(&active_id) {
                                         debug!(
                                             "Ignorando ZwiftCommand de cliente antigo #{} (ativo #{})",
                                             client_id, active_id
                                         );
                                         continue;
                                     }
-                                }
                                 let mut discrete_change = false;
                                 if let Some(sim) = cmd.simulation {
                                     s.ftms_basic_override_pct = None;
                                     if let Some(g) = sim.incline_pct { s.zwift_grade_pct = g; }
                                     if let Some(w) = sim.wind_mps { s.wind_mps = w; }
-                                    if let Some(c) = sim.cwa { if c > 0.05 { s.cwa = c; } }
-                                    if let Some(r) = sim.crr { if r > 0.0005 { s.crr = r; } }
+                                    if let Some(c) = sim.cwa && c > 0.05 { s.cwa = c; }
+                                    if let Some(r) = sim.crr && r > 0.0005 { s.crr = r; }
                                 }
                                 let mut gear_ratio_changed = false;
                                 let prev_gear = s.virtual_gear;
@@ -936,6 +950,7 @@ impl Bridge {
                 info!("Log de treino salvo em: {}", path);
                 s.push_log(format!("Gravação finalizada → {}", path));
             }
+            s.report_recording_error();
         } else {
             let gf = s.config.gear_factor;
             let rw = s.rider_weight_kg;
@@ -1025,7 +1040,7 @@ impl Bridge {
 
     pub async fn shift_manual(&self, delta: i8) -> UiStateSnapshot {
         let mut s = self.state.write().await;
-        let next = ((s.virtual_gear as i16) + (delta as i16)).clamp(1, 24) as u8;
+        let next = shifted_gear(s.virtual_gear, delta);
         s.zwift_gear_ratio = ratio_from_gear_index(next);
         s.gear_source = "Manual".into();
         let cmd = s.recompute_physics();
@@ -1037,7 +1052,7 @@ impl Bridge {
 
     pub async fn set_manual_gear(&self, gear: u8) -> UiStateSnapshot {
         let mut s = self.state.write().await;
-        let clamped = gear.clamp(1, 24);
+        let clamped = clamp_gear(gear);
         s.zwift_gear_ratio = ratio_from_gear_index(clamped);
         s.gear_source = "Manual".into();
         let cmd = s.recompute_physics();
@@ -1092,10 +1107,12 @@ mod tests {
     use super::*;
 
     fn make_state(use_custom_weight: bool, rider: f64, bike: f64) -> InternalState {
-        let mut cfg = AppConfig::default();
-        cfg.use_custom_weight = use_custom_weight;
-        cfg.rider_weight_kg = rider;
-        cfg.bike_weight_kg = bike;
+        let cfg = AppConfig {
+            use_custom_weight,
+            rider_weight_kg: rider,
+            bike_weight_kg: bike,
+            ..AppConfig::default()
+        };
         InternalState::new(cfg, "KICKR CORE 0001".into())
     }
 

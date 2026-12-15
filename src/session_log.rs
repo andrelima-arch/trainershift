@@ -7,10 +7,11 @@
 
 use crate::config::ControlMode;
 use serde::Serialize;
-use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufWriter, Write};
 use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use tracing::warn;
 
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct RecordingSnapshot {
@@ -19,6 +20,8 @@ pub struct RecordingSnapshot {
     pub elapsed_sec: u64,
     pub samples: u64,
     pub last_saved_file: Option<String>,
+    /// Primeiro erro de escrita da gravação atual (disco cheio, pasta removida…).
+    pub error: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -78,12 +81,60 @@ struct ActiveSession {
     writer: BufWriter<File>,
     started_at: Instant,
     samples: u64,
+    /// Depois do primeiro erro de escrita a sessão para de escrever (evita um erro por segundo).
+    error: Option<String>,
+}
+
+impl ActiveSession {
+    fn write_line(&mut self, line: &str) -> io::Result<()> {
+        writeln!(self.writer, "{}", line)
+    }
+
+    /// Escreve uma linha. `Err(Some(e))` só no primeiro erro (para reportar uma vez);
+    /// depois dele as escritas são ignoradas com `Err(None)`.
+    fn write_record(&mut self, line: &str, flush: bool) -> Result<(), Option<String>> {
+        if self.error.is_some() {
+            return Err(None);
+        }
+        let res = self
+            .write_line(line)
+            .and_then(|_| if flush { self.writer.flush() } else { Ok(()) });
+        res.map_err(|err| {
+            warn!("Gravação do treino falhou em {}: {}", self.file_path, err);
+            self.error = Some(err.to_string());
+            self.error.clone()
+        })
+    }
 }
 
 #[derive(Default)]
 pub struct SessionRecorder {
     active: Option<ActiveSession>,
     last_saved_file: Option<String>,
+    /// Erro novo ainda não mostrado ao usuário (ver [`SessionRecorder::take_new_error`]).
+    unreported_error: Option<String>,
+}
+
+/// Cria o arquivo sem sobrescrever: se o nome já existe (duas gravações no mesmo
+/// segundo), tenta `_2`, `_3`…
+fn create_unique(dir: &Path, stem: &str) -> io::Result<(String, File)> {
+    for n in 1..=100u32 {
+        let name = if n == 1 {
+            format!("{}.jsonl", stem)
+        } else {
+            format!("{}_{}.jsonl", stem, n)
+        };
+        let path = dir.join(&name);
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((path.to_string_lossy().replace('\\', "/"), file)),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        format!("100 arquivos {}*.jsonl já existem", stem),
+    ))
 }
 
 impl SessionRecorder {
@@ -96,19 +147,39 @@ impl SessionRecorder {
         trainer_device_id: u16,
         advertised_name: &str,
     ) -> anyhow::Result<String> {
-        if self.active.is_some() {
-            return Ok(self.active.as_ref().unwrap().file_path.clone());
+        self.start_in(
+            Path::new("logs"),
+            gear_factor,
+            rider_weight_kg,
+            bike_weight_kg,
+            control_mode,
+            trainer_device_id,
+            advertised_name,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_in(
+        &mut self,
+        dir: &Path,
+        gear_factor: f64,
+        rider_weight_kg: f64,
+        bike_weight_kg: f64,
+        control_mode: ControlMode,
+        trainer_device_id: u16,
+        advertised_name: &str,
+    ) -> anyhow::Result<String> {
+        if let Some(sess) = &self.active {
+            return Ok(sess.file_path.clone());
         }
 
-        fs::create_dir_all(Path::new("logs"))?;
+        fs::create_dir_all(dir)?;
         let now_unix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
         let stamp = format_timestamp_utc(now_unix);
-        let file_path = format!("logs/treino_{}.jsonl", stamp);
-
-        let file = File::create(&file_path)?;
+        let (file_path, file) = create_unique(dir, &format!("treino_{}", stamp))?;
         let mut writer = BufWriter::new(file);
         let header = SessionStartRecord {
             kind: "session_start",
@@ -128,7 +199,9 @@ impl SessionRecorder {
             writer,
             started_at: Instant::now(),
             samples: 0,
+            error: None,
         });
+        self.unreported_error = None;
 
         Ok(file_path)
     }
@@ -140,10 +213,10 @@ impl SessionRecorder {
             duration_sec: sess.started_at.elapsed().as_secs(),
             samples: sess.samples,
         };
-        if let Ok(line) = serde_json::to_string(&footer) {
-            let _ = writeln!(sess.writer, "{}", line);
-        }
-        let _ = sess.writer.flush();
+        if let Ok(line) = serde_json::to_string(&footer)
+            && let Err(Some(err)) = sess.write_record(&line, true) {
+                self.unreported_error = Some(err);
+            }
         let saved = sess.file_path;
         self.last_saved_file = Some(saved.clone());
         Some(saved)
@@ -160,9 +233,10 @@ impl SessionRecorder {
                 t_sec: (sess.started_at.elapsed().as_secs_f64() * 100.0).round() / 100.0,
                 msg,
             };
-            if let Ok(line) = serde_json::to_string(&rec) {
-                let _ = writeln!(sess.writer, "{}", line);
-            }
+            if let Ok(line) = serde_json::to_string(&rec)
+                && let Err(Some(err)) = sess.write_record(&line, false) {
+                    self.unreported_error = Some(err);
+                }
         }
     }
 
@@ -170,13 +244,19 @@ impl SessionRecorder {
         if let Some(sess) = self.active.as_mut() {
             sample.t_sec = (sess.started_at.elapsed().as_secs_f64() * 100.0).round() / 100.0;
             if let Ok(line) = serde_json::to_string(&sample) {
-                let _ = writeln!(sess.writer, "{}", line);
-                sess.samples += 1;
-                if sess.samples % 5 == 0 {
-                    let _ = sess.writer.flush();
+                let flush = (sess.samples + 1) % 5 == 0;
+                match sess.write_record(&line, flush) {
+                    Ok(()) => sess.samples += 1,
+                    Err(Some(err)) => self.unreported_error = Some(err),
+                    Err(None) => {}
                 }
             }
         }
+    }
+
+    /// Erro de escrita ainda não mostrado ao usuário; devolve uma vez por gravação.
+    pub fn take_new_error(&mut self) -> Option<String> {
+        self.unreported_error.take()
     }
 
     pub fn snapshot(&self) -> RecordingSnapshot {
@@ -187,6 +267,7 @@ impl SessionRecorder {
                 elapsed_sec: sess.started_at.elapsed().as_secs(),
                 samples: sess.samples,
                 last_saved_file: self.last_saved_file.clone(),
+                error: sess.error.clone(),
             },
             None => RecordingSnapshot {
                 active: false,
@@ -194,12 +275,14 @@ impl SessionRecorder {
                 elapsed_sec: 0,
                 samples: 0,
                 last_saved_file: self.last_saved_file.clone(),
+                error: None,
             },
         }
     }
 }
 
-/// Conversão civil leve de UNIX seconds (UTC-3 aproximado para nome de arquivo legível) sem depender de `chrono`.
+/// Converte UNIX seconds em `AAAAMMDD_HHMMSS` **em UTC** (sem fuso horário local),
+/// sem depender de `chrono`. No Brasil (UTC-3) o nome fica 3 h à frente do relógio.
 fn format_timestamp_utc(unix_secs: u64) -> String {
     // Algoritmo de Howard Hinnant (days_from_civil inverso)
     let secs_of_day = unix_secs % 86400;
@@ -222,4 +305,112 @@ fn format_timestamp_utc(unix_secs: u64) -> String {
         "{:04}{:02}{:02}_{:02}{:02}{:02}",
         year, m, d, hour, min, sec
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "zwift_ant_session_log_{}_{}_{}",
+            tag,
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn start(rec: &mut SessionRecorder, dir: &Path) -> String {
+        rec.start_in(dir, 1.0, 75.0, 9.0, ControlMode::default(), 1, "KICKR")
+            .unwrap()
+    }
+
+    #[test]
+    fn timestamp_is_utc() {
+        assert_eq!(format_timestamp_utc(0), "19700101_000000");
+        // 2026-12-15 12:48:44 UTC
+        assert_eq!(format_timestamp_utc(1_797_338_924), "20261215_124844");
+        // 29/02 em ano bissexto
+        assert_eq!(format_timestamp_utc(951_782_400), "20000229_000000");
+    }
+
+    #[test]
+    fn create_unique_never_overwrites() {
+        let dir = temp_dir("unique");
+        let (a, _) = create_unique(&dir, "treino_x").unwrap();
+        let (b, _) = create_unique(&dir, "treino_x").unwrap();
+        let (c, _) = create_unique(&dir, "treino_x").unwrap();
+        assert!(a.ends_with("treino_x.jsonl"));
+        assert!(b.ends_with("treino_x_2.jsonl"));
+        assert!(c.ends_with("treino_x_3.jsonl"));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn two_recordings_in_the_same_second_keep_both_files() {
+        let dir = temp_dir("same_second");
+        let mut rec = SessionRecorder::default();
+        let first = start(&mut rec, &dir);
+        rec.record_event("primeira");
+        assert_eq!(rec.stop().as_deref(), Some(first.as_str()));
+        let second = start(&mut rec, &dir);
+        rec.stop();
+        // Pode virar o segundo entre as duas; o que importa é não sobrescrever.
+        assert_ne!(first, second);
+        let first_text = fs::read_to_string(&first).unwrap();
+        assert!(first_text.contains("primeira"));
+        assert!(first_text.contains("session_end"));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_while_active_returns_same_file() {
+        let dir = temp_dir("active");
+        let mut rec = SessionRecorder::default();
+        let a = start(&mut rec, &dir);
+        let b = start(&mut rec, &dir);
+        assert_eq!(a, b);
+        rec.stop();
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn write_error_is_reported_once_and_stops_writing() {
+        let dir = temp_dir("error");
+        let mut rec = SessionRecorder::default();
+        start(&mut rec, &dir);
+        // Simula disco com erro: troca o arquivo por um somente-leitura.
+        let ro = OpenOptions::new()
+            .read(true)
+            .open(&rec.active.as_ref().unwrap().file_path)
+            .unwrap();
+        rec.active.as_mut().unwrap().writer = BufWriter::with_capacity(0, ro);
+
+        rec.record_event("falha 1");
+        let err = rec.take_new_error();
+        assert!(err.is_some(), "primeiro erro deve ser reportado");
+        assert!(rec.snapshot().error.is_some());
+        rec.record_event("falha 2");
+        rec.record_event("falha 3");
+        assert_eq!(rec.take_new_error(), None, "erro não se repete");
+        assert!(rec.stop().is_some());
+        assert_eq!(rec.take_new_error(), None);
+        assert_eq!(rec.snapshot().error, None);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn samples_count_only_successful_writes() {
+        let dir = temp_dir("count");
+        let mut rec = SessionRecorder::default();
+        start(&mut rec, &dir);
+        rec.record_event("ok");
+        assert_eq!(rec.snapshot().samples, 0);
+        rec.stop();
+        assert!(!rec.is_active());
+        assert_eq!(rec.stop(), None);
+        fs::remove_dir_all(&dir).ok();
+    }
 }

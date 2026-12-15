@@ -553,7 +553,7 @@ async fn handle_client(
                     if subs.contains(&CHAR_HR_MEASUREMENT) {
                         hr_tick_div = hr_tick_div.wrapping_add(1);
                         if frame.heart_rate_bpm > 0
-                            && (hr_tick_div % 4 == 0 || frame.heart_rate_bpm != last_sent_hr)
+                            && (hr_tick_div.is_multiple_of(4) || frame.heart_rate_bpm != last_sent_hr)
                         {
                             last_sent_hr = frame.heart_rate_bpm;
                             let data = encode_heart_rate_measurement(frame.heart_rate_bpm);
@@ -847,12 +847,11 @@ fn handle_zwift_write(
             let _ = out_tx.send(build_notification(CHAR_ZWIFT_SYNC_TX, &resp));
         }
         ZwiftRxMessage::Command(cmd) => {
-            if let Some(ref phys) = cmd.physical {
-                if let Some(ratio_x10000) = phys.gear_ratio_x10000 {
+            if let Some(ref phys) = cmd.physical
+                && let Some(ratio_x10000) = phys.gear_ratio_x10000 {
                     let ack = zwift_proto::encode_gear_ratio_ack(ratio_x10000);
                     let _ = out_tx.send(build_notification(CHAR_ZWIFT_SYNC_TX, &ack));
                 }
-            }
             let _ = event_tx.send(DirConEvent::ZwiftCommand { client_id, cmd });
         }
         ZwiftRxMessage::Unknown(op) => {
@@ -889,9 +888,9 @@ mod tests {
         assert_eq!(len, 6 * 16);
         let mut body = vec![0u8; len];
         client.read_exact(&mut body).await.unwrap();
-        assert!(body.chunks_exact(16).any(|c| c == SVC_ZWIFT_CUSTOM.as_bytes()));
-        assert!(body.chunks_exact(16).any(|c| c == SVC_ZWIFT_FC82.as_bytes()));
-        assert!(body.chunks_exact(16).any(|c| c == SVC_HEART_RATE.as_bytes()));
+        assert!(body.as_chunks::<16>().0.iter().any(|c| c == SVC_ZWIFT_CUSTOM.as_bytes()));
+        assert!(body.as_chunks::<16>().0.iter().any(|c| c == SVC_ZWIFT_FC82.as_bytes()));
+        assert!(body.as_chunks::<16>().0.iter().any(|c| c == SVC_HEART_RATE.as_bytes()));
 
         // 2. Enable notifications on SYNC_TX
         let mut enable_payload = Vec::new();
@@ -944,7 +943,7 @@ mod tests {
             let mut b = vec![0u8; len];
             client.read_exact(&mut b).await.unwrap();
             if hdr[1] == MSG_UNSOLICITED_NOTIFICATION
-                && &b[16..]
+                && b[16..]
                     == [0x3c, 0x08, 0x88, 0x04, 0x12, 0x06, 0x0a, 0x04, 0x40, 0xb8, 0xad, 0x01]
             {
                 saw_gear_ack = true;
@@ -958,12 +957,11 @@ mod tests {
         while let Ok(Some(ev)) =
             tokio::time::timeout(std::time::Duration::from_millis(200), ev_rx.recv()).await
         {
-            if let DirConEvent::ZwiftCommand { cmd, .. } = ev {
-                if cmd.physical.and_then(|p| p.gear_ratio_x10000) == Some(22200) {
+            if let DirConEvent::ZwiftCommand { cmd, .. } = ev
+                && cmd.physical.and_then(|p| p.gear_ratio_x10000) == Some(22200) {
                     got_gear_event = true;
                     break;
                 }
-            }
         }
         assert!(got_gear_event);
     }

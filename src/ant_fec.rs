@@ -236,7 +236,7 @@ impl FecTxScheduler {
             return None;
         }
 
-        let user_changed_now = self.last_user_acked.map_or(true, |(rw, bw)| {
+        let user_changed_now = self.last_user_acked.is_none_or(|(rw, bw)| {
             (cmd.rider_weight_kg - rw).abs() >= 0.05 || (cmd.bike_weight_kg - bw).abs() >= 0.05
         });
         let user_dirty = user_changed_now
@@ -260,7 +260,7 @@ impl FecTxScheduler {
         let res_keepalive = now.duration_since(self.last_res_ack_time) >= Duration::from_millis(1000);
 
         let wind_changed_now = cmd.mode == ControlMode::SimulationGrade
-            && self.last_wind_acked.map_or(true, |(cwa, w)| {
+            && self.last_wind_acked.is_none_or(|(cwa, w)| {
                 (cmd.cwa - cwa).abs() >= 0.02 || (cmd.wind_mps - w).abs() >= 0.2
             });
         let wind_dirty = cmd.mode == ControlMode::SimulationGrade
@@ -425,7 +425,7 @@ pub fn extended_device_id(payload: &[u8]) -> Option<u16> {
 pub fn decode_fec_page10_speed_kmh(data: &[u8; 8]) -> Option<f64> {
     let speed_raw = u16::from_le_bytes([data[4], data[5]]);
     // 0.001 m/s -> km/h (* 3.6 / 1000)
-    (speed_raw != 0xFFFF).then(|| (speed_raw as f64) * 0.0036)
+    (speed_raw != 0xFFFF).then_some((speed_raw as f64) * 0.0036)
 }
 
 /// Campos da página FE-C 0x19 (Specific Trainer Data).
@@ -1198,15 +1198,14 @@ fn run_ant_session(
     let startup_deadline = Instant::now() + Duration::from_millis(800);
     let mut read_buf = [0u8; 64];
     while Instant::now() < startup_deadline {
-        if let Ok(n) = transport.read(&mut read_buf, Duration::from_millis(50)) {
-            if n > 0 {
+        if let Ok(n) = transport.read(&mut read_buf, Duration::from_millis(50))
+            && n > 0 {
                 let frames = parser.feed(&read_buf[..n]);
                 if frames.iter().any(|(id, _)| *id == MSG_STARTUP) {
                     debug!("ANT+ MSG_STARTUP (0x6F) recebido!");
                     break;
                 }
             }
-        }
     }
 
     // 2. Configura Network Key ANT+ padrão (rede 0)
@@ -1409,8 +1408,8 @@ fn run_ant_session(
                             last_rx_time = Instant::now();
 
                             // Extrai Device ID da extensão se presente (flag bit 7 = 0x80)
-                            if let Some(id) = extended_device_id(&payload) {
-                                if id != trainer_device_id {
+                            if let Some(id) = extended_device_id(&payload)
+                                && id != trainer_device_id {
                                     trainer_device_id = id;
                                     if trainer_connected {
                                         let _ = event_tx.send(AntEvent::TrainerConnected {
@@ -1418,7 +1417,6 @@ fn run_ant_session(
                                         });
                                     }
                                 }
-                            }
 
                             if !trainer_connected {
                                 trainer_connected = true;
@@ -1457,8 +1455,8 @@ fn run_ant_session(
                             let now = Instant::now();
                             last_hrm_rx_time = now;
 
-                            if let Some(id) = extended_device_id(&payload) {
-                                if id != hrm_device_id {
+                            if let Some(id) = extended_device_id(&payload)
+                                && id != hrm_device_id {
                                     hrm_device_id = id;
                                     if hrm_connected {
                                         let _ = event_tx.send(AntEvent::HrmConnected {
@@ -1466,7 +1464,6 @@ fn run_ant_session(
                                         });
                                     }
                                 }
-                            }
 
                             if !hrm_connected {
                                 hrm_connected = true;

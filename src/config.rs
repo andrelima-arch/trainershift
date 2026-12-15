@@ -6,18 +6,15 @@ const CONFIG_PATH: &str = "zwift-ant.json";
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum ControlMode {
     /// Envia inclinação efetiva via ANT+ FE-C Page 0x33 (Track Resistance) - recomendado para ThinkRider X2Max
+    #[default]
     SimulationGrade,
     /// Envia resistência percentual direta via ANT+ FE-C Page 0x30 (Basic Resistance)
     BasicResistance,
 }
 
-impl Default for ControlMode {
-    fn default() -> Self {
-        Self::SimulationGrade
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -93,12 +90,11 @@ impl Default for AppConfig {
 impl AppConfig {
     pub fn load() -> Self {
         let path = Path::new(CONFIG_PATH);
-        if let Ok(content) = fs::read_to_string(path) {
-            if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&content) {
+        if let Ok(content) = fs::read_to_string(path)
+            && let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&content) {
                 cfg.sanitize();
                 return cfg;
             }
-        }
         Self::default()
     }
 

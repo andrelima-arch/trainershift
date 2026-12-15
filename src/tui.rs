@@ -9,6 +9,7 @@
 
 use crate::bridge::{Bridge, UiStateSnapshot};
 use crate::config::ControlMode;
+use crate::physics::{MAX_GEAR, MIN_GEAR};
 use crossterm::ExecutableCommand;
 use crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
@@ -222,13 +223,11 @@ async fn run_loop(
                                 factor_error = None;
                             }
                             KeyCode::Char(ch)
-                                if ch.is_ascii_digit() || ch == '.' || ch == ',' =>
-                            {
-                                if factor_input.len() < 6 {
+                                if (ch.is_ascii_digit() || ch == '.' || ch == ',')
+                                && factor_input.len() < 6 => {
                                     factor_input.push(ch);
                                     factor_error = None;
                                 }
-                            }
                             _ => {}
                         }
                         continue;
@@ -699,9 +698,9 @@ fn render_gear_hero(frame: &mut Frame, area: Rect, state: &UiStateSnapshot, hits
     frame.render_widget(ratio_line, rows[1]);
 
     // Cassete visual 24v
-    let mut bar_top = Vec::with_capacity(24);
-    let mut bar_bot = Vec::with_capacity(24);
-    for g in 1..=24u8 {
+    let mut bar_top = Vec::with_capacity(MAX_GEAR as usize);
+    let mut bar_bot = Vec::with_capacity(MAX_GEAR as usize);
+    for g in MIN_GEAR..=MAX_GEAR {
         let active = g == t.virtual_gear;
         let passed = g < t.virtual_gear;
         if active {

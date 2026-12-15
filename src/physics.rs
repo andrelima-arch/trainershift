@@ -81,6 +81,21 @@ pub struct PhysicsOutput {
     pub virtual_speed_kmh: f64,
 }
 
+/// Menor e maior marcha virtual. Única fonte do limite: use [`clamp_gear`] / [`shifted_gear`].
+pub const MIN_GEAR: u8 = 1;
+pub const MAX_GEAR: u8 = ZWIFT_24_GEAR_RATIOS.len() as u8;
+
+/// Prende uma marcha em `MIN_GEAR..=MAX_GEAR`.
+pub fn clamp_gear(gear: u8) -> u8 {
+    gear.clamp(MIN_GEAR, MAX_GEAR)
+}
+
+/// Marcha depois de trocar `delta` a partir de `current`, sem sair dos limites.
+pub fn shifted_gear(current: u8, delta: i8) -> u8 {
+    let next = i16::from(current) + i16::from(delta);
+    next.clamp(i16::from(MIN_GEAR), i16::from(MAX_GEAR)) as u8
+}
+
 /// Encontra o índice de marcha virtual (1..=24) mais próximo de um `gear_ratio`.
 pub fn gear_index_from_ratio(ratio: f64) -> u8 {
     let mut best_idx = 0usize;
@@ -97,7 +112,7 @@ pub fn gear_index_from_ratio(ratio: f64) -> u8 {
 
 /// Retorna o `gear_ratio` padrão para uma marcha virtual (1..=24).
 pub fn ratio_from_gear_index(gear: u8) -> f64 {
-    let idx = (gear.clamp(1, 24) - 1) as usize;
+    let idx = (clamp_gear(gear) - MIN_GEAR) as usize;
     ZWIFT_24_GEAR_RATIOS[idx]
 }
 
@@ -439,5 +454,23 @@ mod tests {
         assert!(out.target_basic_resistance_pct.is_finite());
         assert!(out.virtual_speed_kmh.is_finite());
         assert!(out.effective_gear_ratio.is_finite());
+    }
+
+    #[test]
+    fn gear_limits_come_from_the_ratio_table() {
+        assert_eq!(MAX_GEAR, 24);
+        assert_eq!(clamp_gear(0), 1);
+        assert_eq!(clamp_gear(25), 24);
+        assert_eq!(clamp_gear(u8::MAX), 24);
+        assert_eq!(shifted_gear(1, -1), 1);
+        assert_eq!(shifted_gear(24, 1), 24);
+        assert_eq!(shifted_gear(11, 1), 12);
+        assert_eq!(shifted_gear(11, -3), 8);
+        assert_eq!(shifted_gear(u8::MAX, i8::MIN), 24);
+        assert_eq!(shifted_gear(0, i8::MAX), 24);
+        assert_eq!(shifted_gear(0, 0), 1);
+        for g in MIN_GEAR..=MAX_GEAR {
+            assert_eq!(gear_index_from_ratio(ratio_from_gear_index(g)), g);
+        }
     }
 }

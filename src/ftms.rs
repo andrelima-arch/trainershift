@@ -78,6 +78,7 @@ pub const CHAR_ZWIFT_EXTRA: Uuid = Uuid::from_bytes([
 /// Fitness Machine Feature (0x2ACC): 8 bytes
 /// - Bytes 0..4: Machine Features -> Cadence (bit 1), Power Measurement (bit 14) => 0x00004002
 /// - Bytes 4..8: Target Setting Features -> Resistance Target (bit 2), Indoor Bike Simulation (bit 13) => 0x00002004
+///
 /// (Sem bit de ERG/Power Target, mantendo apenas Simulação + Resistência!)
 pub fn ftms_feature_bytes() -> [u8; 8] {
     let machine_features: u32 = (1 << 1) | (1 << 14);

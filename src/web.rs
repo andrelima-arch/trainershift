@@ -231,11 +231,10 @@ async fn ws_handler(ws: WebSocketUpgrade, State(state): State<WebState>) -> impl
 
 async fn handle_ws(mut socket: WebSocket, bridge: Bridge) {
     // Envia estado inicial imediato
-    if let Ok(json) = serde_json::to_string(&bridge.snapshot().await) {
-        if socket.send(Message::Text(json.into())).await.is_err() {
+    if let Ok(json) = serde_json::to_string(&bridge.snapshot().await)
+        && socket.send(Message::Text(json.into())).await.is_err() {
             return;
         }
-    }
 
     let mut rx = bridge.subscribe_ui();
     loop {
@@ -243,11 +242,10 @@ async fn handle_ws(mut socket: WebSocket, bridge: Bridge) {
             res = rx.recv() => {
                 match res {
                     Ok(snap) => {
-                        if let Ok(json) = serde_json::to_string(&snap) {
-                            if socket.send(Message::Text(json.into())).await.is_err() {
+                        if let Ok(json) = serde_json::to_string(&snap)
+                            && socket.send(Message::Text(json.into())).await.is_err() {
                                 break;
                             }
-                        }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(_) => break,

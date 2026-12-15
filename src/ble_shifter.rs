@@ -84,12 +84,11 @@ pub fn spawn_ble_shifter_task(
 
             match cmd {
                 BleShifterCommand::Connect => {
-                    if let Some(ref session) = active_session {
-                        if !session.handle.is_finished() {
+                    if let Some(ref session) = active_session
+                        && !session.handle.is_finished() {
                             debug!("Ignorando Connect BLE duplicado (sessão já ativa)");
                             continue;
                         }
-                    }
 
                     let (cancel_tx, cancel_rx) = watch::channel(false);
                     let tx = event_tx.clone();
@@ -141,8 +140,8 @@ async fn stop_active_session(
     event_tx: &mpsc::UnboundedSender<BleShifterEvent>,
     emit_idle: bool,
 ) {
-    if let Some(mut session) = active_session.take() {
-        if !session.handle.is_finished() {
+    if let Some(mut session) = active_session.take()
+        && !session.handle.is_finished() {
             let _ = event_tx.send(BleShifterEvent::Status {
                 state: "disconnecting".into(),
                 device_name: None,
@@ -157,7 +156,6 @@ async fn stop_active_session(
                 session.handle.abort();
             }
         }
-    }
 
     if emit_idle {
         let _ = event_tx.send(BleShifterEvent::Status {
@@ -689,7 +687,7 @@ mod real_capture_tests {
 
     /// Mesmo pacote com só o bit `bit` em zero.
     fn play_with_bit_pressed(bit: u32) -> Vec<u8> {
-        let mask = 0xFFFF_FFFFu32 & !bit;
+        let mask = !bit;
         let mut out = vec![0x23, 0x08];
         crate::zwift_proto::encode_varint(mask as u64, &mut out);
         out.extend_from_slice(&PLAY_IDLE[7..]);
