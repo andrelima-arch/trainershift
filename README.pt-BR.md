@@ -111,10 +111,10 @@ A interface desktop e web conta com alternância de tema **Claro / Escuro** e se
 
 Criado automaticamente na pasta do executável ao alterar opções (veja [`zwift-ant.example.json`](zwift-ant.example.json)).
 
-Campos que podem ser ajustados manualmente se necessário:
-- `min_grade_pct` / `max_grade_pct`: limites de inclinação enviados ao rolo FE-C (padrão `-10.0` a `16.0`, faixa aceita `-25.0..=0.0` e `2.0..=30.0`). Ajuste conforme a inclinação máxima do seu rolo.
-- `preferred_ant_device_id` / `preferred_hrm_device_id`: fixa um ID ANT+ específico (`0` = detecção automática).
-- `advertised_name`: nome anunciado via Direct Connect (`"KICKR CORE 0001"` por padrão).
+Você pode ajustar diretamente no botão **Configurações (⚙️)** da interface (ou editar o `zwift-ant.json` manualmente):
+- `min_grade_pct` / `max_grade_pct`: limites de inclinação enviados ao rolo FE-C (padrão `-10.0` a `16.0`, faixa aceita `-25.0..=0.0` e `2.0..=30.0`, com presets rápidos para rolos de 7% / 12% / 16% / 20% / 25%). Aplicados **em tempo real**, sem reiniciar.
+- `preferred_ant_device_id` / `preferred_hrm_device_id`: fixa um ID ANT+ específico (`0` = detecção automática; aplica ao reiniciar).
+- `advertised_name`: nome anunciado via Direct Connect (`"KICKR CORE 0001"` por padrão; aplica ao reiniciar).
 
 ## Compilando do código-fonte
 

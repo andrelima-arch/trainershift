@@ -9,7 +9,7 @@
 
 use crate::ant_fec::{AntEvent, TrainerResistanceCommand, spawn_ant_worker};
 use crate::ble_shifter::{BleShifterCommand, BleShifterEvent, spawn_ble_shifter_task};
-use crate::config::{AppConfig, ControlMode};
+use crate::config::{AppConfig, ControlMode, sanitize_advertised_name};
 use crate::dircon::{DirConEvent, TelemetryFrame, start_dircon_server};
 use crate::physics::{
     NEUTRAL_PHYSICAL_RATIO, PhysicsInput, clamp_gear, compute_trainer_target,
@@ -63,6 +63,15 @@ pub struct TelemetrySnapshot {
     pub power_history: Vec<u16>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct SettingsUpdate {
+    pub min_grade_pct: Option<f64>,
+    pub max_grade_pct: Option<f64>,
+    pub advertised_name: Option<String>,
+    pub preferred_ant_device_id: Option<u16>,
+    pub preferred_hrm_device_id: Option<u16>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct UiStateSnapshot {
     pub config: AppConfig,
@@ -70,6 +79,7 @@ pub struct UiStateSnapshot {
     pub telemetry: TelemetrySnapshot,
     pub recording: RecordingSnapshot,
     pub logs: Vec<String>,
+    pub restart_required: bool,
 }
 
 struct InternalState {
@@ -86,6 +96,8 @@ struct InternalState {
     active_vs_client: Option<u64>,
     zwift_virtual_shifting_active: bool,
     zwift_advertised_name: String,
+    startup_preferred_ant_id: u16,
+    startup_preferred_hrm_id: u16,
     ble_controller_state: String,
     ble_controller_name: Option<String>,
     ble_controller_error: Option<String>,
@@ -131,6 +143,8 @@ impl InternalState {
     fn new(config: AppConfig, advertised_name: String) -> Self {
         let initial_rider_kg = config.rider_weight_kg;
         let initial_bike_kg = config.bike_weight_kg;
+        let startup_preferred_ant_id = config.preferred_ant_device_id;
+        let startup_preferred_hrm_id = config.preferred_hrm_device_id;
         let initial_weight_src = if config.use_custom_weight {
             "Manual".to_string()
         } else {
@@ -149,6 +163,8 @@ impl InternalState {
             active_vs_client: None,
             zwift_virtual_shifting_active: false,
             zwift_advertised_name: advertised_name,
+            startup_preferred_ant_id,
+            startup_preferred_hrm_id,
             ble_controller_state: "idle".into(),
             ble_controller_name: None,
             ble_controller_error: None,
@@ -342,6 +358,53 @@ impl InternalState {
         }
     }
 
+    /// Aplica ajustes de configuração (limites de inclinação em tempo real + rede/IDs ANT+ ao reiniciar).
+    /// Retorna `(grade_changed, restart_fields_changed)`.
+    fn apply_settings(&mut self, upd: SettingsUpdate) -> (bool, bool) {
+        let prev_min = self.config.min_grade_pct;
+        let prev_max = self.config.max_grade_pct;
+        let prev_name = self.config.advertised_name.clone();
+        let prev_ant = self.config.preferred_ant_device_id;
+        let prev_hrm = self.config.preferred_hrm_device_id;
+
+        if let Some(min_g) = upd.min_grade_pct
+            && min_g.is_finite()
+        {
+            let v = (min_g.clamp(-25.0, 0.0) * 10.0).round() / 10.0;
+            self.config.min_grade_pct = if v == 0.0 { 0.0 } else { v };
+        }
+        if let Some(max_g) = upd.max_grade_pct
+            && max_g.is_finite()
+        {
+            self.config.max_grade_pct = (max_g.clamp(2.0, 30.0) * 10.0).round() / 10.0;
+        }
+        if let Some(name) = upd.advertised_name {
+            self.config.advertised_name = sanitize_advertised_name(&name);
+        }
+        if let Some(id) = upd.preferred_ant_device_id {
+            self.config.preferred_ant_device_id = id;
+        }
+        if let Some(id) = upd.preferred_hrm_device_id {
+            self.config.preferred_hrm_device_id = id;
+        }
+
+        self.config.sanitize();
+
+        let grade_changed = (self.config.min_grade_pct - prev_min).abs() >= 0.05
+            || (self.config.max_grade_pct - prev_max).abs() >= 0.05;
+        let restart_fields_changed = self.config.advertised_name != prev_name
+            || self.config.preferred_ant_device_id != prev_ant
+            || self.config.preferred_hrm_device_id != prev_hrm;
+
+        (grade_changed, restart_fields_changed)
+    }
+
+    fn restart_required(&self) -> bool {
+        self.config.advertised_name != self.zwift_advertised_name
+            || self.config.preferred_ant_device_id != self.startup_preferred_ant_id
+            || self.config.preferred_hrm_device_id != self.startup_preferred_hrm_id
+    }
+
     /// Ao desconectar o app de treino, mantém o último peso conhecido (sem voltar ao padrão 75+9),
     /// mas relaxa inclinação/vento para 0% para não deixar o rolo travado na última subida.
     fn on_training_app_disconnected(&mut self) {
@@ -525,6 +588,7 @@ impl InternalState {
             },
             recording: self.recorder.snapshot(),
             logs: self.logs.iter().cloned().collect(),
+            restart_required: self.restart_required(),
         }
     }
 }
@@ -945,6 +1009,37 @@ impl Bridge {
         snap
     }
 
+    pub async fn update_settings(&self, upd: SettingsUpdate) -> UiStateSnapshot {
+        let mut s = self.state.write().await;
+        let (grade_changed, restart_fields_changed) = s.apply_settings(upd);
+
+        if grade_changed || restart_fields_changed {
+            s.config.save();
+        }
+        if grade_changed {
+            let cmd = s.recompute_physics();
+            let _ = self.ant_cmd_tx.send(cmd);
+            let msg = format!(
+                "Limites de inclinação do rolo atualizados: {:.1}% a {:+.1}%",
+                s.config.min_grade_pct, s.config.max_grade_pct
+            );
+            s.push_log(msg);
+        }
+        if restart_fields_changed {
+            let msg = format!(
+                "Configurações de rede/ANT+ salvas ('{}', rolo #{}, HRM #{}) — reinicie o ZwiftANT para aplicar.",
+                s.config.advertised_name,
+                s.config.preferred_ant_device_id,
+                s.config.preferred_hrm_device_id
+            );
+            s.push_log(msg);
+        }
+
+        let snap = s.snapshot();
+        let _ = self.ui_tx.send(snap.clone());
+        snap
+    }
+
     pub async fn toggle_recording(&self) -> UiStateSnapshot {
         let mut s = self.state.write().await;
         if s.recorder.is_active() {
@@ -1275,5 +1370,72 @@ mod tests {
         assert_eq!(s.zwift_grade_pct, 0.0);
         assert_eq!(s.wind_mps, 0.0);
         assert!(cmd3.grade_pct.abs() < 0.05);
+    }
+
+    #[test]
+    fn apply_settings_updates_grade_limits_live_and_tracks_restart_required() {
+        let mut s = make_state(false, 75.0, 9.0);
+        assert!(!s.restart_required());
+
+        // Alterar apenas limites de inclinação não exige reinício e recalcula física imediatamente
+        s.zwift_grade_pct = 12.0;
+        let (grade_changed, restart_changed) = s.apply_settings(SettingsUpdate {
+            min_grade_pct: Some(-8.0),
+            max_grade_pct: Some(7.0),
+            ..Default::default()
+        });
+        assert!(grade_changed);
+        assert!(!restart_changed);
+        assert!(!s.restart_required());
+        assert_eq!(s.config.min_grade_pct, -8.0);
+        assert_eq!(s.config.max_grade_pct, 7.0);
+        let cmd = s.recompute_physics();
+        assert!(cmd.grade_pct <= 7.0 + 1e-6);
+
+        // Alterar nome anunciado ou IDs ANT+ marca restart_required
+        let (grade_changed2, restart_changed2) = s.apply_settings(SettingsUpdate {
+            advertised_name: Some("  KICKR CORE 9999  ".into()),
+            preferred_ant_device_id: Some(12345),
+            preferred_hrm_device_id: Some(54321),
+            ..Default::default()
+        });
+        assert!(!grade_changed2);
+        assert!(restart_changed2);
+        assert!(s.restart_required());
+        assert_eq!(s.config.advertised_name, "KICKR CORE 9999");
+        assert_eq!(s.config.preferred_ant_device_id, 12345);
+        assert_eq!(s.config.preferred_hrm_device_id, 54321);
+
+        // Voltar aos valores originais da sessão limpa restart_required
+        let (_, restart_changed3) = s.apply_settings(SettingsUpdate {
+            advertised_name: Some("   ".into()),
+            preferred_ant_device_id: Some(0),
+            preferred_hrm_device_id: Some(0),
+            ..Default::default()
+        });
+        assert!(restart_changed3);
+        assert_eq!(s.config.advertised_name, "KICKR CORE 0001");
+        assert!(!s.restart_required());
+
+        // Valores não-finitos e nomes inválidos para mDNS são ignorados/sanitizados com segurança
+        let (grade_bad, restart_bad) = s.apply_settings(SettingsUpdate {
+            min_grade_pct: Some(f64::NAN),
+            max_grade_pct: Some(f64::INFINITY),
+            advertised_name: Some("...---...".into()),
+            ..Default::default()
+        });
+        assert!(!grade_bad);
+        assert!(!restart_bad);
+        assert_eq!(s.config.min_grade_pct, -8.0);
+        assert_eq!(s.config.max_grade_pct, 7.0);
+        assert_eq!(s.config.advertised_name, "KICKR CORE 0001");
+
+        // -0.0 nunca vira sinal negativo
+        s.apply_settings(SettingsUpdate {
+            min_grade_pct: Some(-0.0),
+            ..Default::default()
+        });
+        assert_eq!(s.config.min_grade_pct, 0.0);
+        assert!(!s.config.min_grade_pct.is_sign_negative());
     }
 }

@@ -111,10 +111,10 @@ The desktop and web cockpit includes a built-in **Light / Dark** theme toggle an
 
 Created automatically next to `zwift-ant.exe` when you change settings (see [`zwift-ant.example.json`](zwift-ant.example.json)).
 
-Key fields you can customize manually if needed:
-- `min_grade_pct` / `max_grade_pct`: Trainer grade limits sent over ANT+ FE-C (defaults: `-10.0` to `16.0`, accepted range `-25.0..=0.0` and `2.0..=30.0`). Adjust to match your trainer's max incline.
-- `preferred_ant_device_id` / `preferred_hrm_device_id`: Lock to a specific ANT+ device ID (`0` = auto-detect).
-- `advertised_name`: Direct Connect name advertised to Zwift (`"KICKR CORE 0001"` by default).
+You can adjust these directly in the **Settings (⚙️)** modal in the UI (or edit `zwift-ant.json` manually):
+- `min_grade_pct` / `max_grade_pct`: Trainer grade limits sent over ANT+ FE-C (defaults: `-10.0` to `16.0`, accepted range `-25.0..=0.0` and `2.0..=30.0`, with quick presets for 7% / 12% / 16% / 20% / 25% trainers). Applied **live** without restarting.
+- `preferred_ant_device_id` / `preferred_hrm_device_id`: Lock to a specific ANT+ device ID (`0` = auto-detect; takes effect on restart).
+- `advertised_name`: Direct Connect name advertised to Zwift (`"KICKR CORE 0001"` by default; takes effect on restart).
 
 ## Building from Source
 

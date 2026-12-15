@@ -10,6 +10,7 @@ const I18N = {
     recordBtnTitle: "Gravar log de treino em JSONL (Tecla L)",
     recordWorkout: "Gravar Treino",
     langBtnTitle: "Alternar idioma (PT / EN)",
+    settingsBtnTitle: "Configurações do rolo e ponte (Tecla ,)",
     themeBtnTitle: "Alternar tema claro / escuro",
     eyebrowDrivetrain: "Transmissão Virtual",
     titleVirtualGear: "Marcha Virtual",
@@ -112,6 +113,27 @@ const I18N = {
     bleConnect: "Conectar",
     logsEmpty: "Nenhum registro encontrado para o filtro atual.",
     gearSourceDefault: "Padrão",
+    eyebrowSettings: "Ajustes do Rolo & Ponte",
+    titleSettings: "Configurações",
+    btnCloseEsc: "Fechar (Esc)",
+    secGradeLimits: "Limites de Inclinação do Rolo (FE-C)",
+    badgeLive: "Tempo real",
+    hintGradeLimits:
+      "Limita a inclinação enviada ao rolo conforme a capacidade máxima do seu modelo (não altera a Dificuldade do Rolo no Zwift).",
+    lblMinGrade: "Descida mín. (-25 a 0)",
+    lblMaxGrade: "Subida máx. (2 a 30)",
+    secNetworkAnt: "Rede Direct Connect & IDs ANT+",
+    badgeRestart: "Ao reiniciar",
+    lblAdvertisedName: "Nome anunciado no Zwift",
+    lblAntTrainerId: "ID Rolo ANT+ (0 = auto)",
+    lblAntHrmId: "ID HRM ANT+ (0 = auto)",
+    useCurrentId: (id) => `Usar #${id}`,
+    restartNotice:
+      "Alterações de rede ou IDs ANT+ salvas — reinicie o ZwiftANT para aplicar.",
+    btnResetDefaults: "Restaurar padrões",
+    btnCancel: "Cancelar",
+    gradeLimitsTooltip: (minG, maxG) =>
+      `Limites do rolo: ${minG.toFixed(1)}% a +${maxG.toFixed(1)}% (ajuste em Configurações)`,
   },
   en: {
     pageTitle: "ZwiftANT — Virtual Shifting",
@@ -122,6 +144,7 @@ const I18N = {
     recordBtnTitle: "Record workout log to JSONL (Key L)",
     recordWorkout: "Record Ride",
     langBtnTitle: "Switch language (EN / PT)",
+    settingsBtnTitle: "Trainer & bridge settings (Key ,)",
     themeBtnTitle: "Toggle light / dark theme",
     eyebrowDrivetrain: "Virtual Drivetrain",
     titleVirtualGear: "Virtual Gear",
@@ -224,6 +247,27 @@ const I18N = {
     bleConnect: "Connect",
     logsEmpty: "No log entries match the current filter.",
     gearSourceDefault: "Default",
+    eyebrowSettings: "Trainer & Bridge Settings",
+    titleSettings: "Settings",
+    btnCloseEsc: "Close (Esc)",
+    secGradeLimits: "Trainer Grade Limits (FE-C)",
+    badgeLive: "Live",
+    hintGradeLimits:
+      "Caps the grade sent to your trainer to match its maximum simulated incline (separate from Zwift Trainer Difficulty).",
+    lblMinGrade: "Min grade (-25 to 0)",
+    lblMaxGrade: "Max grade (2 to 30)",
+    secNetworkAnt: "Direct Connect & ANT+ IDs",
+    badgeRestart: "On restart",
+    lblAdvertisedName: "Direct Connect trainer name",
+    lblAntTrainerId: "ANT+ Trainer ID (0 = auto)",
+    lblAntHrmId: "ANT+ HRM ID (0 = auto)",
+    useCurrentId: (id) => `Use #${id}`,
+    restartNotice:
+      "Network or ANT+ ID changes saved — restart ZwiftANT to apply.",
+    btnResetDefaults: "Reset defaults",
+    btnCancel: "Cancel",
+    gradeLimitsTooltip: (minG, maxG) =>
+      `Trainer limits: ${minG.toFixed(1)}% to +${maxG.toFixed(1)}% (adjust in Settings)`,
   },
 };
 
@@ -234,6 +278,8 @@ let activeTab = "cockpit";
 let logFilter = "all";
 let logQuery = "";
 let weightDirty = false;
+let settingsOpen = false;
+let settingsSaveTimer = null;
 let bleConfirmArmed = false;
 let bleConfirmTimer = null;
 
@@ -358,10 +404,12 @@ async function post(url, body = {}) {
     if (res.ok) {
       const snap = await res.json();
       render(snap);
+      return snap;
     }
   } catch (err) {
     console.error("Erro na requisição:", err);
   }
+  return null;
 }
 
 async function fetchState() {
@@ -647,6 +695,26 @@ function render(state) {
   } else {
     el("valTrainerGrade").textContent = formatSigned(telemetry.trainer_grade_pct, 1);
   }
+  const gradeTargetBox = el("gradeTargetBox");
+  if (gradeTargetBox) {
+    const minG = Number(config.min_grade_pct ?? -10.0);
+    const maxG = Number(config.max_grade_pct ?? 16.0);
+    gradeTargetBox.title = t("gradeLimitsTooltip", minG, maxG);
+  }
+
+  // Indicador de reinício pendente nas Configurações
+  const restartReq = Boolean(state.restart_required);
+  const pendingDot = el("settingsPendingDot");
+  if (pendingDot) {
+    pendingDot.classList.toggle("hidden", !restartReq);
+  }
+  const restartBanner = el("settingsRestartBanner");
+  if (restartBanner) {
+    restartBanner.classList.toggle("hidden", !restartReq);
+  }
+  if (settingsOpen) {
+    syncSettingsQuickIds(state);
+  }
 
   // Simulador toggle
   el("chkSimulator").checked = config.simulator_mode;
@@ -816,6 +884,183 @@ el("btnLang").addEventListener("click", () => {
 el("btnTheme").addEventListener("click", () => {
   const current = document.documentElement.getAttribute("data-theme") || "light";
   applyTheme(current === "light" ? "dark" : "light");
+});
+
+// Modal de Configurações
+function updateGradePresetHighlight() {
+  const minVal = parseFloat(String(el("setMinGrade").value || "").replace(",", "."));
+  const maxVal = parseFloat(String(el("setMaxGrade").value || "").replace(",", "."));
+  document.querySelectorAll(".grade-preset-btn").forEach((btn) => {
+    const pMin = Number(btn.dataset.min);
+    const pMax = Number(btn.dataset.max);
+    const matches =
+      !Number.isNaN(minVal) &&
+      !Number.isNaN(maxVal) &&
+      Math.abs(minVal - pMin) < 0.05 &&
+      Math.abs(maxVal - pMax) < 0.05;
+    btn.classList.toggle("active", matches);
+  });
+}
+
+function syncSettingsQuickIds(state) {
+  const devices = state?.devices;
+  const isSim = Boolean(state?.config?.simulator_mode);
+
+  const btnTrainer = el("btnUseCurrentTrainerId");
+  if (btnTrainer) {
+    const tid = !isSim && devices?.trainer_connected ? Number(devices.trainer_device_id || 0) : 0;
+    if (tid > 0) {
+      btnTrainer.textContent = t("useCurrentId", tid);
+      btnTrainer.dataset.deviceId = String(tid);
+      btnTrainer.classList.remove("hidden");
+    } else {
+      btnTrainer.classList.add("hidden");
+    }
+  }
+
+  const btnHrm = el("btnUseCurrentHrmId");
+  if (btnHrm) {
+    const hid = !isSim && devices?.hrm_connected ? Number(devices.hrm_device_id || 0) : 0;
+    if (hid > 0) {
+      btnHrm.textContent = t("useCurrentId", hid);
+      btnHrm.dataset.deviceId = String(hid);
+      btnHrm.classList.remove("hidden");
+    } else {
+      btnHrm.classList.add("hidden");
+    }
+  }
+}
+
+function formatGradeInput(val, fallback) {
+  const n = Number(val ?? fallback);
+  if (!Number.isFinite(n)) return fallback.toFixed(1);
+  return (Object.is(n, -0) || n === 0 ? 0 : n).toFixed(1);
+}
+
+function syncSettingsFormFromConfig(cfg) {
+  const c = cfg || {};
+  el("setMinGrade").value = formatGradeInput(c.min_grade_pct, -10.0);
+  el("setMaxGrade").value = formatGradeInput(c.max_grade_pct, 16.0);
+  el("setAdvertisedName").value = c.advertised_name || "KICKR CORE 0001";
+  el("setAntTrainerId").value = String(c.preferred_ant_device_id ?? 0);
+  el("setAntHrmId").value = String(c.preferred_hrm_device_id ?? 0);
+  updateGradePresetHighlight();
+}
+
+function openSettingsModal() {
+  if (settingsSaveTimer) {
+    clearTimeout(settingsSaveTimer);
+    settingsSaveTimer = null;
+  }
+  syncSettingsFormFromConfig(latestState?.config);
+  if (latestState) {
+    syncSettingsQuickIds(latestState);
+    el("settingsRestartBanner").classList.toggle("hidden", !latestState.restart_required);
+  }
+  el("btnSettingsSave").textContent = t("btnSave");
+  settingsOpen = true;
+  el("settingsModal").classList.remove("hidden");
+  el("setMaxGrade").focus();
+}
+
+function closeSettingsModal(restoreFocus = false) {
+  if (settingsSaveTimer) {
+    clearTimeout(settingsSaveTimer);
+    settingsSaveTimer = null;
+  }
+  settingsOpen = false;
+  el("settingsModal").classList.add("hidden");
+  el("btnSettingsSave").textContent = t("btnSave");
+  if (restoreFocus) {
+    el("btnSettings")?.focus();
+  }
+}
+
+el("btnSettings").addEventListener("click", () => {
+  if (settingsOpen) {
+    closeSettingsModal();
+  } else {
+    openSettingsModal();
+  }
+});
+
+el("btnSettingsClose").addEventListener("click", () => closeSettingsModal(true));
+el("btnSettingsCancel").addEventListener("click", () => closeSettingsModal(true));
+
+el("settingsModal").addEventListener("click", (e) => {
+  if (e.target === el("settingsModal")) {
+    closeSettingsModal();
+  }
+});
+
+document.querySelectorAll(".grade-preset-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    el("setMinGrade").value = formatGradeInput(btn.dataset.min, -10.0);
+    el("setMaxGrade").value = formatGradeInput(btn.dataset.max, 16.0);
+    updateGradePresetHighlight();
+  });
+});
+
+el("setMinGrade").addEventListener("input", updateGradePresetHighlight);
+el("setMaxGrade").addEventListener("input", updateGradePresetHighlight);
+
+el("btnUseCurrentTrainerId").addEventListener("click", () => {
+  const id = Number(el("btnUseCurrentTrainerId").dataset.deviceId || 0);
+  if (id > 0) el("setAntTrainerId").value = String(id);
+});
+
+el("btnUseCurrentHrmId").addEventListener("click", () => {
+  const id = Number(el("btnUseCurrentHrmId").dataset.deviceId || 0);
+  if (id > 0) el("setAntHrmId").value = String(id);
+});
+
+el("btnSettingsReset").addEventListener("click", () => {
+  el("setMinGrade").value = "-10.0";
+  el("setMaxGrade").value = "16.0";
+  el("setAdvertisedName").value = "KICKR CORE 0001";
+  el("setAntTrainerId").value = "0";
+  el("setAntHrmId").value = "0";
+  updateGradePresetHighlight();
+});
+
+el("settingsForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const minG = parseFloat(String(el("setMinGrade").value || "").replace(",", "."));
+  const maxG = parseFloat(String(el("setMaxGrade").value || "").replace(",", "."));
+  if (Number.isNaN(minG) || Number.isNaN(maxG)) return;
+
+  const antIdRaw = parseInt(String(el("setAntTrainerId").value || "0"), 10);
+  const hrmIdRaw = parseInt(String(el("setAntHrmId").value || "0"), 10);
+  const antId = Number.isNaN(antIdRaw) ? 0 : Math.min(65535, Math.max(0, antIdRaw));
+  const hrmId = Number.isNaN(hrmIdRaw) ? 0 : Math.min(65535, Math.max(0, hrmIdRaw));
+
+  const clampedMin = Math.min(0, Math.max(-25, minG));
+  const payload = {
+    min_grade_pct: clampedMin === 0 ? 0 : clampedMin,
+    max_grade_pct: Math.min(30, Math.max(2, maxG)),
+    advertised_name: String(el("setAdvertisedName").value || "").trim(),
+    preferred_ant_device_id: antId,
+    preferred_hrm_device_id: hrmId,
+  };
+
+  const snap = await post("/api/settings", payload);
+  if (!snap) return;
+
+  syncSettingsFormFromConfig(snap.config);
+  const saveBtn = el("btnSettingsSave");
+  saveBtn.textContent = t("btnSaved");
+
+  if (settingsSaveTimer) {
+    clearTimeout(settingsSaveTimer);
+  }
+  const needsRestart = Boolean(snap.restart_required);
+  settingsSaveTimer = setTimeout(() => {
+    settingsSaveTimer = null;
+    saveBtn.textContent = t("btnSave");
+    if (!needsRestart && settingsOpen) {
+      closeSettingsModal(true);
+    }
+  }, 650);
 });
 
 el("btnRecord").addEventListener("click", () => post("/api/recording/toggle"));
@@ -992,9 +1237,20 @@ el("btnCopyLogs").addEventListener("click", async () => {
 
 // Atalhos de teclado globais
 window.addEventListener("keydown", (e) => {
+  if (settingsOpen) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeSettingsModal(true);
+    }
+    return;
+  }
+
   if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
 
-  if (e.key === "ArrowRight" || e.key === "]") {
+  if (e.key === ",") {
+    e.preventDefault();
+    openSettingsModal();
+  } else if (e.key === "ArrowRight" || e.key === "]") {
     e.preventDefault();
     post("/api/shift", { delta: 1 });
   } else if (e.key === "ArrowLeft" || e.key === "[") {

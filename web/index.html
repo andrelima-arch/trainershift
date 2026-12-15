@@ -55,6 +55,14 @@
 
         <button id="btnLang" class="icon-tile lang-tile" title="Switch language (EN / PT)" data-i18n-title="langBtnTitle" aria-label="Language">EN</button>
 
+        <button id="btnSettings" class="icon-tile settings-tile" title="Trainer &amp; bridge settings (Key ,)" data-i18n-title="settingsBtnTitle" aria-label="Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+          <span id="settingsPendingDot" class="settings-dot hidden" aria-hidden="true"></span>
+        </button>
+
         <button id="btnTheme" class="icon-tile" title="Toggle light / dark theme" data-i18n-title="themeBtnTitle" aria-label="Toggle theme">
           <svg id="iconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
@@ -312,7 +320,7 @@
             <strong id="valGearOffset" class="text-sky">0.0%</strong>
           </div>
           <span class="grade-op">=</span>
-          <div class="grade-step grade-target">
+          <div id="gradeTargetBox" class="grade-step grade-target">
             <span class="grade-lbl" data-i18n="lblTrainerTarget">Trainer Target</span>
             <strong id="valTrainerGrade" class="text-accent">+0.0%</strong>
           </div>
@@ -452,6 +460,109 @@
         <div id="logStream" class="log-stream neu-inset" role="log" aria-live="polite"></div>
       </div>
     </section>
+    <!-- SETTINGS MODAL -->
+    <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+      <div class="neu-card settings-dialog">
+        <div class="card-head settings-head">
+          <div class="card-title-group">
+            <span class="eyebrow" data-i18n="eyebrowSettings">Trainer &amp; Bridge Settings</span>
+            <h2 id="settingsModalTitle" data-i18n="titleSettings">Settings</h2>
+          </div>
+          <button type="button" id="btnSettingsClose" class="icon-tile modal-close-btn" title="Close (Esc)" data-i18n-title="btnCloseEsc" aria-label="Close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+              <line x1="6" y1="6" x2="18" y2="18" />
+              <line x1="18" y1="6" x2="6" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <form id="settingsForm" class="settings-form">
+          <!-- Section 1: Trainer Grade Limits (live) -->
+          <div class="settings-section">
+            <div class="settings-section-head">
+              <span class="micro-label" data-i18n="secGradeLimits">Trainer Grade Limits (FE-C)</span>
+              <span class="soft-chip chip-live" data-i18n="badgeLive">Live</span>
+            </div>
+            <p class="settings-hint" data-i18n="hintGradeLimits">
+              Caps the grade sent to your trainer to match its maximum simulated incline (separate from Zwift Trainer Difficulty).
+            </p>
+
+            <div class="grade-presets" id="gradePresetRow">
+              <button type="button" class="grade-preset-btn" data-min="-5" data-max="7">7%</button>
+              <button type="button" class="grade-preset-btn" data-min="-10" data-max="12">12%</button>
+              <button type="button" class="grade-preset-btn" data-min="-10" data-max="16">16%</button>
+              <button type="button" class="grade-preset-btn" data-min="-10" data-max="20">20%</button>
+              <button type="button" class="grade-preset-btn" data-min="-15" data-max="25">25%</button>
+            </div>
+
+            <div class="settings-grid-2">
+              <label class="settings-field">
+                <span class="sf-lbl" data-i18n="lblMinGrade">Min grade (-25 to 0)</span>
+                <div class="sf-input-wrap neu-inset">
+                  <input id="setMinGrade" type="number" min="-25" max="0" step="0.1" value="-10.0" required />
+                  <span class="sf-unit">%</span>
+                </div>
+              </label>
+              <label class="settings-field">
+                <span class="sf-lbl" data-i18n="lblMaxGrade">Max grade (2 to 30)</span>
+                <div class="sf-input-wrap neu-inset">
+                  <input id="setMaxGrade" type="number" min="2" max="30" step="0.1" value="16.0" required />
+                  <span class="sf-unit">%</span>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <!-- Section 2: Direct Connect & ANT+ IDs (on restart) -->
+          <div class="settings-section">
+            <div class="settings-section-head">
+              <span class="micro-label" data-i18n="secNetworkAnt">Direct Connect &amp; ANT+ IDs</span>
+              <span class="soft-chip" data-i18n="badgeRestart">On restart</span>
+            </div>
+
+            <label class="settings-field">
+              <span class="sf-lbl" data-i18n="lblAdvertisedName">Direct Connect trainer name</span>
+              <div class="sf-input-wrap neu-inset">
+                <input id="setAdvertisedName" type="text" maxlength="48" placeholder="KICKR CORE 0001" />
+              </div>
+            </label>
+
+            <div class="settings-grid-2">
+              <label class="settings-field">
+                <div class="sf-lbl-row">
+                  <span class="sf-lbl" data-i18n="lblAntTrainerId">ANT+ Trainer ID (0 = auto)</span>
+                  <button type="button" id="btnUseCurrentTrainerId" class="sf-quick-link hidden"></button>
+                </div>
+                <div class="sf-input-wrap neu-inset">
+                  <input id="setAntTrainerId" type="number" min="0" max="65535" step="1" value="0" />
+                </div>
+              </label>
+              <label class="settings-field">
+                <div class="sf-lbl-row">
+                  <span class="sf-lbl" data-i18n="lblAntHrmId">ANT+ HRM ID (0 = auto)</span>
+                  <button type="button" id="btnUseCurrentHrmId" class="sf-quick-link hidden"></button>
+                </div>
+                <div class="sf-input-wrap neu-inset">
+                  <input id="setAntHrmId" type="number" min="0" max="65535" step="1" value="0" />
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <div id="settingsRestartBanner" class="settings-restart-banner hidden" data-i18n="restartNotice">
+            Network or ANT+ ID changes saved — restart ZwiftANT to apply.
+          </div>
+
+          <div class="settings-footer">
+            <button type="button" id="btnSettingsReset" class="soft-action-btn" data-i18n="btnResetDefaults">Reset defaults</button>
+            <div class="settings-footer-right">
+              <button type="button" id="btnSettingsCancel" class="soft-action-btn btn-muted" data-i18n="btnCancel">Cancel</button>
+              <button type="submit" id="btnSettingsSave" class="apply-pill settings-save-btn" data-i18n="btnSave">Save</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
   </div>
 
   <script src="/app.js"></script>
