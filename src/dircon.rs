@@ -308,6 +308,9 @@ pub struct DirConHandle {
     pub port: u16,
     pub advertised_name: String,
     _mdns: Option<MdnsAdvertiser>,
+    /// Descartar o handle fecha este canal e encerra o laço de `accept` (o listener é
+    /// liberado). Clientes já conectados continuam até desconectarem.
+    _shutdown: oneshot::Sender<()>,
 }
 
 /// Inicia o servidor DirCon (TCP + mDNS automático via Bonjour no Windows ou mdns-sd).
@@ -347,10 +350,20 @@ pub async fn start_dircon_server(
     };
 
     let next_client_id = Arc::new(AtomicU64::new(1));
+    let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
 
     tokio::spawn(async move {
         loop {
-            match listener.accept().await {
+            let accepted = tokio::select! {
+                biased;
+                // Resolve com Err quando o DirConHandle é descartado.
+                _ = &mut shutdown_rx => {
+                    info!("Servidor DirCon encerrado (porta {} liberada)", port);
+                    break;
+                }
+                res = listener.accept() => res,
+            };
+            match accepted {
                 Ok((stream, addr)) => {
                     let client_id = next_client_id.fetch_add(1, Ordering::Relaxed);
                     info!("Zwift/DirCon #{} conectado de {}", client_id, addr);
@@ -360,9 +373,12 @@ pub async fn start_dircon_server(
                     let ev_tx = event_tx.clone();
                     let tel_rx = telemetry_tx.subscribe();
                     tokio::spawn(async move {
-                        handle_client(client_id, stream, addr, gatt, ev_tx.clone(), tel_rx).await;
-                        let _ = ev_tx.send(DirConEvent::ClientDisconnected { client_id });
-                        info!("Zwift/DirCon #{} desconectado: {}", client_id, addr);
+                        let _disconnect = ClientDisconnectGuard {
+                            client_id,
+                            addr,
+                            event_tx: ev_tx.clone(),
+                        };
+                        handle_client(client_id, stream, addr, gatt, ev_tx, tel_rx).await;
                     });
                 }
                 Err(e) => {
@@ -377,6 +393,7 @@ pub async fn start_dircon_server(
         port,
         advertised_name,
         _mdns: mdns,
+        _shutdown: shutdown_tx,
     })
 }
 
@@ -429,6 +446,49 @@ fn register_mdns(instance_name: &str, port: u16) -> anyhow::Result<(MdnsAdvertis
     Ok((MdnsAdvertiser::MdnsSd(mdns), "mdns-sd"))
 }
 
+/// FTMS e Cycling Power usam sint16: acima de 32767 W satura em vez de virar negativo.
+#[inline]
+fn clamp_power_i16(watts: u16) -> i16 {
+    i16::try_from(watts).unwrap_or(i16::MAX)
+}
+
+/// Avisa o bridge que o cliente saiu quando é descartado, inclusive se a tarefa do
+/// cliente terminar em pânico (o `Drop` roda durante o unwinding). Com `panic = "abort"`
+/// no perfil, o processo inteiro morre e isto não importa.
+struct ClientDisconnectGuard {
+    client_id: u64,
+    addr: SocketAddr,
+    event_tx: mpsc::UnboundedSender<DirConEvent>,
+}
+
+impl Drop for ClientDisconnectGuard {
+    fn drop(&mut self) {
+        // Síncrono e sem bloquear: só um send num canal sem limite. Se o bridge já
+        // encerrou, o erro é irrelevante.
+        let _ = self.event_tx.send(DirConEvent::ClientDisconnected {
+            client_id: self.client_id,
+        });
+        if std::thread::panicking() {
+            warn!(
+                "Zwift/DirCon #{} encerrado por pânico: {}",
+                self.client_id, self.addr
+            );
+        } else {
+            info!("Zwift/DirCon #{} desconectado: {}", self.client_id, self.addr);
+        }
+    }
+}
+
+/// Aborta a tarefa quando descartado, para as tarefas auxiliares de um cliente não
+/// sobreviverem a ele (retorno normal, erro ou pânico).
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 async fn handle_client(
     client_id: u64,
     stream: TcpStream,
@@ -443,7 +503,7 @@ async fn handle_client(
     let (writer_dead_tx, mut writer_dead_rx) = oneshot::channel::<()>();
 
     // Task de escrita serializada no socket TCP (com timeout para detectar socket meio-aberto)
-    let writer_task = tokio::spawn(async move {
+    let _writer_task = AbortOnDrop(tokio::spawn(async move {
         while let Some(pkt) = out_rx.recv().await {
             match tokio::time::timeout(Duration::from_secs(3), writer.write_all(&pkt)).await {
                 Ok(Ok(())) => {}
@@ -451,12 +511,12 @@ async fn handle_client(
             }
         }
         let _ = writer_dead_tx.send(());
-    });
+    }));
 
     // Task de envio de notificações periódicas (FTMS, Cycling Power, Heart Rate, Zwift HubRidingData)
     let sub_clone = Arc::clone(&subscribed);
     let notify_tx = out_tx.clone();
-    let telemetry_task = tokio::spawn(async move {
+    let _telemetry_task = AbortOnDrop(tokio::spawn(async move {
         let mut unknown1_counter: u32 = 0;
         let mut hr_tick_div: u8 = 0;
         let mut last_sent_hr: u8 = 0;
@@ -468,7 +528,7 @@ async fn handle_client(
                         let data = encode_indoor_bike_data(
                             frame.speed_kmh,
                             frame.cadence_rpm as f64,
-                            frame.power_watts as i16,
+                            clamp_power_i16(frame.power_watts),
                         );
                         if notify_tx
                             .send(build_notification(CHAR_INDOOR_BIKE_DATA, &data))
@@ -479,7 +539,7 @@ async fn handle_client(
                     }
                     if subs.contains(&CHAR_CP_MEASUREMENT) {
                         let data = encode_cycling_power_measurement(
-                            frame.power_watts as i16,
+                            clamp_power_i16(frame.power_watts),
                             frame.cum_crank_revs,
                             frame.last_crank_event_1024,
                         );
@@ -529,7 +589,7 @@ async fn handle_client(
                 Err(broadcast::error::RecvError::Closed) => break,
             }
         }
-    });
+    }));
 
     // Loop de leitura de pacotes WFTNP v1 vindos do Zwift
     // Encerra imediatamente se o writer detectar queda/timeout (socket meio-aberto).
@@ -722,8 +782,7 @@ async fn handle_client(
         }
     }
 
-    telemetry_task.abort();
-    writer_task.abort();
+    // `_telemetry_task` e `_writer_task` são abortadas ao sair do escopo (AbortOnDrop).
 }
 
 fn handle_ftms_write(
@@ -1139,7 +1198,6 @@ mod edge_case_tests {
     }
 
     #[tokio::test]
-    #[ignore = "bug: pânico no handler (protobuf com tamanho enorme) não emite ClientDisconnected (fase 2)"]
     async fn malformed_zwift_command_does_not_leave_a_ghost_client() {
         let mut c = connect().await;
         let mut value = vec![zwift_proto::OPCODE_HUB_COMMAND, 0x2A];
@@ -1152,6 +1210,90 @@ mod edge_case_tests {
             next_event(&mut c.events, |e| matches!(e, DirConEvent::ClientDisconnected { .. })).await.is_some(),
             "cliente fantasma: ClientDisconnected nunca chegou"
         );
+    }
+
+    #[tokio::test]
+    async fn disconnect_guard_fires_when_task_panics() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let addr: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        let task = tokio::spawn(async move {
+            let _guard = ClientDisconnectGuard { client_id: 42, addr, event_tx: tx };
+            panic!("pânico simulado no handler");
+        });
+        assert!(task.await.unwrap_err().is_panic());
+        let ev = tokio::time::timeout(IO_TIMEOUT, rx.recv()).await.expect("timeout");
+        assert!(matches!(ev, Some(DirConEvent::ClientDisconnected { client_id: 42 })));
+    }
+
+    #[tokio::test]
+    async fn disconnect_guard_tolerates_closed_bridge() {
+        let (tx, rx) = mpsc::unbounded_channel();
+        drop(rx);
+        let addr: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        drop(ClientDisconnectGuard { client_id: 1, addr, event_tx: tx });
+    }
+
+    #[tokio::test]
+    async fn abort_on_drop_cancels_helper_task() {
+        let (done_tx, done_rx) = oneshot::channel::<()>();
+        let guard = AbortOnDrop(tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let _ = done_tx.send(());
+        }));
+        drop(guard);
+        // Tarefa abortada: o sender é descartado sem enviar.
+        let res = tokio::time::timeout(IO_TIMEOUT, done_rx).await.expect("timeout");
+        assert!(res.is_err());
+    }
+
+    #[tokio::test]
+    async fn disconnect_is_reported_exactly_once() {
+        let mut c = connect().await;
+        drop(c.stream);
+        assert!(next_event(&mut c.events, |e| matches!(e, DirConEvent::ClientDisconnected { .. })).await.is_some());
+        let second = tokio::time::timeout(Duration::from_millis(300), async {
+            loop {
+                match c.events.recv().await {
+                    Some(DirConEvent::ClientDisconnected { .. }) => return true,
+                    Some(_) => continue,
+                    None => return false,
+                }
+            }
+        })
+        .await;
+        assert!(!matches!(second, Ok(true)), "ClientDisconnected duplicado");
+    }
+
+    #[tokio::test]
+    async fn dropping_handle_stops_accepting_connections() {
+        let (ev_tx, _ev_rx) = mpsc::unbounded_channel();
+        let (tel_tx, _) = broadcast::channel(4);
+        let handle = start_dircon_server("KICKR CORE TEST".into(), ev_tx, tel_tx, false).await.unwrap();
+        let port = handle.port;
+        drop(handle);
+        // O listener é liberado de forma assíncrona; tenta por até 2 s.
+        let deadline = tokio::time::Instant::now() + IO_TIMEOUT;
+        loop {
+            match TcpStream::connect(("127.0.0.1", port)).await {
+                Err(_) => break,
+                Ok(_) if tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Ok(_) => panic!("porta {port} ainda aceita conexões depois do drop"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn existing_client_keeps_working_after_server_shutdown() {
+        let TestClient { _handle, mut stream, .. } = connect().await;
+        // Garante que a conexão já foi aceita antes de desligar o servidor.
+        stream.write_all(&build_packet(MSG_DISCOVER_SERVICES, 1, 0, &[])).await.unwrap();
+        read_packet(&mut stream).await;
+        drop(_handle);
+        stream.write_all(&build_packet(MSG_DISCOVER_SERVICES, 2, 0, &[])).await.unwrap();
+        let (hdr, _) = read_packet(&mut stream).await;
+        assert_eq!((hdr[1], hdr[2]), (MSG_DISCOVER_SERVICES, 2));
     }
 
     // --- FTMS e telemetria ----------------------------------------------------
@@ -1208,7 +1350,6 @@ mod edge_case_tests {
     }
 
     #[tokio::test]
-    #[ignore = "bug: potência acima de 32767 W vira negativa com `as i16` (fase 2)"]
     async fn power_above_i16_range_is_clamped_not_wrapped() {
         let mut c = connect().await;
         let frame = TelemetryFrame { power_watts: 40_000, ..Default::default() };

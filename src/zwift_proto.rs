@@ -92,6 +92,10 @@ pub fn decode_varint(buf: &[u8], pos: &mut usize) -> Option<u64> {
         if shift >= 64 {
             return None;
         }
+        // O 10º byte (shift 63) só pode carregar 1 bit; o resto não cabe em u64.
+        if shift == 63 && (byte & 0x7F) > 1 {
+            return None;
+        }
         result |= ((byte & 0x7F) as u64) << shift;
         if (byte & 0x80) == 0 {
             return Some(result);
@@ -123,35 +127,43 @@ fn push_bytes_field(field_num: u32, data: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(data);
 }
 
+/// Bytes que ainda restam a partir de `pos` (0 se `pos` já passou do fim).
+#[inline]
+fn remaining(buf: &[u8], pos: usize) -> usize {
+    buf.len().saturating_sub(pos)
+}
+
+/// Avança `pos` em `n` bytes se couberem no buffer.
+#[inline]
+fn advance(buf: &[u8], pos: &mut usize, n: usize) -> bool {
+    if n <= remaining(buf, *pos) {
+        *pos += n;
+        true
+    } else {
+        false
+    }
+}
+
+/// Lê um campo length-delimited (wire type 2) e devolve o seu conteúdo.
+/// `None` se o tamanho não cabe em `usize` ou passa do fim do buffer (sem estouro de `pos + len`).
+fn read_len_delimited<'a>(buf: &'a [u8], pos: &mut usize) -> Option<&'a [u8]> {
+    let len = usize::try_from(decode_varint(buf, pos)?).ok()?;
+    if len > remaining(buf, *pos) {
+        return None;
+    }
+    let start = *pos;
+    *pos += len;
+    Some(&buf[start..start + len])
+}
+
+/// Pula um campo desconhecido. `false` para wire type inválido (3/4 = grupos obsoletos,
+/// 6/7 = não existem) ou campo truncado: nos dois casos a mensagem está corrompida.
 fn skip_field(wire_type: u64, buf: &[u8], pos: &mut usize) -> bool {
     match wire_type {
         0 => decode_varint(buf, pos).is_some(),
-        1 => {
-            if *pos + 8 <= buf.len() {
-                *pos += 8;
-                true
-            } else {
-                false
-            }
-        }
-        2 => {
-            if let Some(len) = decode_varint(buf, pos) {
-                let len = len as usize;
-                if *pos + len <= buf.len() {
-                    *pos += len;
-                    return true;
-                }
-            }
-            false
-        }
-        5 => {
-            if *pos + 4 <= buf.len() {
-                *pos += 4;
-                true
-            } else {
-                false
-            }
-        }
+        1 => advance(buf, pos, 8),
+        2 => read_len_delimited(buf, pos).is_some(),
+        5 => advance(buf, pos, 4),
         _ => false,
     }
 }
@@ -233,9 +245,9 @@ pub fn decode_zwift_rx(data: &[u8]) -> Option<ZwiftRxMessage> {
                 let field_num = (tag >> 3) as u32;
                 let wire_type = tag & 0x07;
                 if field_num == 1 && wire_type == 0 {
-                    data_object_id = decode_varint(body, &mut pos)? as u32;
+                    data_object_id = u32::try_from(decode_varint(body, &mut pos)?).ok()?;
                 } else if !skip_field(wire_type, body, &mut pos) {
-                    break;
+                    return None;
                 }
             }
             Some(ZwiftRxMessage::HubRequest { data_object_id })
@@ -259,26 +271,16 @@ fn decode_hub_command(buf: &[u8]) -> Option<HubCommand> {
         match (field_num, wire_type) {
             // Field 3 (PowerTarget / ERG) ignorado propositalmente conforme requisito
             (4, 2) => {
-                let len = decode_varint(buf, &mut pos)? as usize;
-                if pos + len > buf.len() {
-                    return None;
-                }
-                let sub = &buf[pos..pos + len];
-                pos += len;
+                let sub = read_len_delimited(buf, &mut pos)?;
                 cmd.simulation = Some(decode_simulation_param(sub)?);
             }
             (5, 2) => {
-                let len = decode_varint(buf, &mut pos)? as usize;
-                if pos + len > buf.len() {
-                    return None;
-                }
-                let sub = &buf[pos..pos + len];
-                pos += len;
+                let sub = read_len_delimited(buf, &mut pos)?;
                 cmd.physical = Some(decode_physical_param(sub)?);
             }
             _ => {
                 if !skip_field(wire_type, buf, &mut pos) {
-                    break;
+                    return None;
                 }
             }
         }
@@ -325,7 +327,7 @@ fn decode_simulation_param(buf: &[u8]) -> Option<SimulationParam> {
             }
             _ => {
                 if !skip_field(wire_type, buf, &mut pos) {
-                    break;
+                    return None;
                 }
             }
         }
@@ -343,8 +345,9 @@ fn decode_physical_param(buf: &[u8]) -> Option<PhysicalParam> {
 
         match (field_num, wire_type) {
             (2, 0) => {
-                let raw = decode_varint(buf, &mut pos)? as u32;
-                phys.gear_ratio_x10000 = Some(raw);
+                // Valor que não cabe em u32 é lixo: o campo fica ausente em vez de truncado.
+                let raw = decode_varint(buf, &mut pos)?;
+                phys.gear_ratio_x10000 = u32::try_from(raw).ok();
             }
             (4, 0) => {
                 let raw = decode_varint(buf, &mut pos)?;
@@ -356,7 +359,7 @@ fn decode_physical_param(buf: &[u8]) -> Option<PhysicalParam> {
             }
             _ => {
                 if !skip_field(wire_type, buf, &mut pos) {
-                    break;
+                    return None;
                 }
             }
         }
@@ -473,8 +476,7 @@ mod tests {
 
 /// Casos de limite do decodificador (fase 1 do plano de melhorias).
 ///
-/// Os testes com `#[ignore]` reproduzem bugs conhecidos e passam a rodar quando o bug
-/// for corrigido (fase 2). Rodar só eles: `cargo test -- --ignored`.
+/// Os casos de pânico e de wire type inválido foram corrigidos na fase 2.
 #[cfg(test)]
 mod edge_case_tests {
     use super::*;
@@ -514,7 +516,6 @@ mod edge_case_tests {
     }
 
     #[test]
-    #[ignore = "bug: 10º byte do varint > 0x01 tem bits descartados em silêncio (fase 2)"]
     fn varint_tenth_byte_above_one_is_rejected() {
         let mut buf = VARINT_U64_MAX;
         buf[9] = 0x02;
@@ -631,7 +632,6 @@ mod edge_case_tests {
     // --- Bugs conhecidos (fase 2) ------------------------------------------
 
     #[test]
-    #[ignore = "bug: pos + len estoura com tamanho enorme e o slice entra em pânico (fase 2)"]
     fn command_with_huge_length_does_not_panic() {
         for field_tag in [0x22u8, 0x2A] {
             let mut buf = vec![OPCODE_HUB_COMMAND, field_tag];
@@ -642,7 +642,6 @@ mod edge_case_tests {
     }
 
     #[test]
-    #[ignore = "bug: skip_field soma pos + len sem checar estouro (fase 2)"]
     fn unknown_bytes_field_with_huge_length_does_not_panic() {
         // field 7 wire 2 (0x3A) desconhecido, tamanho u64::MAX
         let mut buf = vec![OPCODE_HUB_COMMAND, 0x3A];
@@ -653,12 +652,54 @@ mod edge_case_tests {
     }
 
     #[test]
-    #[ignore = "bug: wire types inválidos (3, 4, 6, 7) devolvem comando parcial em vez de None (fase 2)"]
     fn invalid_wire_types_reject_the_command() {
         for wire in [3u8, 4, 6, 7] {
             let buf = [OPCODE_HUB_COMMAND, 0x2A, 0x02, 0x10, 0x01, (1 << 3) | wire];
             assert_eq!(decode_zwift_rx(&buf), None, "wire type {wire}");
         }
+    }
+
+    #[test]
+    fn zero_length_unknown_bytes_field_is_skipped() {
+        let buf = [OPCODE_HUB_COMMAND, 0x3A, 0x00, 0x2A, 0x02, 0x10, 0x07];
+        let Some(ZwiftRxMessage::Command(cmd)) = decode_zwift_rx(&buf) else {
+            panic!("esperava Command");
+        };
+        assert_eq!(cmd.physical.and_then(|p| p.gear_ratio_x10000), Some(7));
+    }
+
+    #[test]
+    fn truncated_unknown_fixed_fields_reject_the_command() {
+        // fixed64 (0x31) com 7 bytes e fixed32 (0x4D) com 3 bytes.
+        assert_eq!(decode_zwift_rx(&[OPCODE_HUB_COMMAND, 0x31, 0, 0, 0, 0, 0, 0, 0]), None);
+        assert_eq!(decode_zwift_rx(&[OPCODE_HUB_COMMAND, 0x4D, 0, 0, 0]), None);
+    }
+
+    #[test]
+    fn gear_ratio_that_does_not_fit_u32_is_dropped_not_truncated() {
+        // 2^32 + 22200 truncado em u32 viraria 22200 (2.22), uma marcha "válida" falsa.
+        let mut phys = vec![0x10];
+        phys.extend(varint((1u64 << 32) + 22200));
+        let mut buf = vec![OPCODE_HUB_COMMAND, 0x2A];
+        buf.extend(varint(phys.len() as u64));
+        buf.extend(phys);
+        let Some(ZwiftRxMessage::Command(cmd)) = decode_zwift_rx(&buf) else {
+            panic!("esperava Command");
+        };
+        assert_eq!(cmd.physical, Some(PhysicalParam::default()));
+    }
+
+    #[test]
+    fn hub_request_id_that_does_not_fit_u32_is_rejected() {
+        let mut buf = vec![OPCODE_HUB_REQUEST, 0x08];
+        buf.extend(varint(u64::from(u32::MAX) + 1));
+        assert_eq!(decode_zwift_rx(&buf), None);
+    }
+
+    #[test]
+    fn varint_tenth_byte_equal_to_one_is_still_accepted() {
+        let mut pos = 0;
+        assert_eq!(decode_varint(&VARINT_U64_MAX, &mut pos), Some(u64::MAX));
     }
 
     // --- Propriedades -------------------------------------------------------
@@ -689,7 +730,6 @@ mod edge_case_tests {
         // Gera comandos com tag de bytes (campos 4, 5 ou desconhecido) seguida de um
         // tamanho arbitrário de 64 bits: o caso que hoje causa pânico.
         #[test]
-        #[ignore = "bug: pânico com tamanho arbitrário (fase 2)"]
         fn decode_never_panics_on_structured_garbage(
             tag in prop::sample::select(vec![0x22u8, 0x2A, 0x3A]),
             // Metade dos casos perto de u64::MAX, onde `pos + len` estoura.

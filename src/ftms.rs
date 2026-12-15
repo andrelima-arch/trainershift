@@ -166,18 +166,26 @@ pub enum FtmsCommand {
     Unsupported(u8),
 }
 
+/// Nível máximo de resistência anunciado (1000 em unidades de 0.1).
+pub const MAX_RESISTANCE_LEVEL: f64 = 100.0;
+
 pub fn decode_ftms_control_point(data: &[u8]) -> Option<FtmsCommand> {
     let opcode = *data.first()?;
     match opcode {
         0x00 => Some(FtmsCommand::RequestControl),
         0x01 => Some(FtmsCommand::Reset),
+        // Limitado à faixa anunciada em `supported_resistance_range_bytes` (0..100).
         0x04 if data.len() >= 3 => {
             let raw = i16::from_le_bytes([data[1], data[2]]);
-            Some(FtmsCommand::SetTargetResistance((raw as f64 * 0.1).max(0.0)))
+            Some(FtmsCommand::SetTargetResistance(
+                (raw as f64 * 0.1).clamp(0.0, MAX_RESISTANCE_LEVEL),
+            ))
         }
         0x04 if data.len() >= 2 => {
             let raw = data[1];
-            Some(FtmsCommand::SetTargetResistance(raw as f64 * 0.1))
+            Some(FtmsCommand::SetTargetResistance(
+                (raw as f64 * 0.1).clamp(0.0, MAX_RESISTANCE_LEVEL),
+            ))
         }
         0x07 => Some(FtmsCommand::StartOrResume),
         0x08 => Some(FtmsCommand::StopOrPause),
@@ -295,7 +303,6 @@ mod edge_case_tests {
     }
 
     #[test]
-    #[ignore = "bug: resistância sint16 sem limite superior (0x7FFF vira 3276.7) (fase 2)"]
     fn resistance_above_range_is_clamped_to_100() {
         assert_eq!(
             decode_ftms_control_point(&[0x04, 0xFF, 0x7F]),
@@ -378,7 +385,7 @@ mod edge_case_tests {
             let mut data = data;
             data[0] = 0x04;
             if let Some(FtmsCommand::SetTargetResistance(r)) = decode_ftms_control_point(&data) {
-                prop_assert!(r.is_finite() && r >= 0.0, "r={}", r);
+                prop_assert!(r.is_finite() && (0.0..=MAX_RESISTANCE_LEVEL).contains(&r), "r={}", r);
             }
         }
     }
