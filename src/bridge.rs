@@ -1,0 +1,1252 @@
+//! Orquestrador central do ZwiftANT.
+//!
+//! Mantém o estado unificado em tempo real entre:
+//! - Rolo Smart Trainer ANT+ FE-C (ThinkRider X2Max ou Simulador)
+//! - Ponte automática Direct Connect / Marcha Virtual para o Zwift local
+//! - Motor de Física de Marcha Virtual (com um único multiplicador `gear_factor`)
+//! - Controle BLE opcional (Zwift Play / Zwift Click)
+//! - Interface Cockpit WebSocket
+
+use crate::ant_fec::{AntEvent, TrainerResistanceCommand, spawn_ant_worker};
+use crate::ble_shifter::{BleShifterCommand, BleShifterEvent, spawn_ble_shifter_task};
+use crate::config::{AppConfig, ControlMode};
+use crate::dircon::{DirConEvent, TelemetryFrame, start_dircon_server};
+use crate::physics::{
+    NEUTRAL_PHYSICAL_RATIO, PhysicsInput, compute_trainer_target, ratio_from_gear_index,
+};
+use crate::session_log::{RecordingSnapshot, SampleRecord, SessionRecorder};
+use serde::Serialize;
+use std::collections::{HashSet, VecDeque};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+use tokio::sync::{RwLock, broadcast, mpsc, oneshot, watch};
+use tracing::{debug, info};
+
+const MAX_LOG_LINES: usize = 60;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DeviceSnapshot {
+    pub ant_stick_detected: bool,
+    pub ant_stick_name: String,
+    pub ant_stick_error: Option<String>,
+    pub trainer_connected: bool,
+    pub trainer_device_id: u16,
+    pub hrm_connected: bool,
+    pub hrm_device_id: u16,
+    pub zwift_connected: bool,
+    pub zwift_virtual_shifting_active: bool,
+    pub zwift_advertised_name: String,
+    pub ble_controller_state: String,
+    pub ble_controller_name: Option<String>,
+    pub ble_controller_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TelemetrySnapshot {
+    pub power_watts: u16,
+    pub cadence_rpm: u8,
+    pub heart_rate_bpm: u8,
+    pub speed_kmh: f64,
+    pub zwift_grade_pct: f64,
+    pub gear_grade_offset_pct: f64,
+    pub trainer_grade_pct: f64,
+    pub trainer_basic_resistance_pct: f64,
+    pub virtual_gear: u8,
+    pub zwift_gear_ratio: f64,
+    pub effective_gear_ratio: f64,
+    pub gear_source: String,
+    pub rider_weight_kg: f64,
+    pub bike_weight_kg: f64,
+    pub weight_source: String,
+    pub power_history: Vec<u16>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UiStateSnapshot {
+    pub config: AppConfig,
+    pub devices: DeviceSnapshot,
+    pub telemetry: TelemetrySnapshot,
+    pub recording: RecordingSnapshot,
+    pub logs: Vec<String>,
+}
+
+struct InternalState {
+    config: AppConfig,
+    // Dispositivos
+    ant_stick_detected: bool,
+    ant_stick_name: String,
+    ant_stick_error: Option<String>,
+    trainer_connected: bool,
+    trainer_device_id: u16,
+    hrm_connected: bool,
+    hrm_device_id: u16,
+    connected_dircon_clients: HashSet<u64>,
+    active_vs_client: Option<u64>,
+    zwift_virtual_shifting_active: bool,
+    zwift_advertised_name: String,
+    ble_controller_state: String,
+    ble_controller_name: Option<String>,
+    ble_controller_error: Option<String>,
+    // Telemetria e Física (peso/vento/crr/inclinação recebidos do app ou configurados)
+    power_watts: u16,
+    cadence_rpm: u8,
+    heart_rate_bpm: u8,
+    smoothed_cadence_rpm: f64,
+    last_pedaling_instant: Instant,
+    trainer_speed_kmh: f64,
+    zwift_grade_pct: f64,
+    wind_mps: f64,
+    crr: f64,
+    cwa: f64,
+    rider_weight_kg: f64,
+    bike_weight_kg: f64,
+    weight_source: String,
+    last_zwift_rider_weight: Option<f64>,
+    last_zwift_bike_weight: Option<f64>,
+    zwift_gear_ratio: f64,
+    gear_source: String,
+    // Contadores para Cycling Power Measurement (0x2A63)
+    cum_crank_revs: u16,
+    crank_rev_accum: f64,
+    last_crank_event_1024: u16,
+    last_tel_instant: Instant,
+    // Último cálculo físico
+    virtual_gear: u8,
+    effective_gear_ratio: f64,
+    gear_grade_offset_pct: f64,
+    trainer_grade_pct: f64,
+    trainer_basic_resistance_pct: f64,
+    ftms_basic_override_pct: Option<f64>,
+    virtual_speed_kmh: f64,
+    // Histórico de potência (últimos 60s para sparkline) e gravador de treino
+    power_history: VecDeque<u16>,
+    recorder: SessionRecorder,
+    // Logs recentes
+    logs: VecDeque<String>,
+}
+
+impl InternalState {
+    fn new(config: AppConfig, advertised_name: String) -> Self {
+        let initial_rider_kg = config.rider_weight_kg;
+        let initial_bike_kg = config.bike_weight_kg;
+        let initial_weight_src = if config.use_custom_weight {
+            "Manual".to_string()
+        } else {
+            "Auto".to_string()
+        };
+        let mut s = Self {
+            config,
+            ant_stick_detected: false,
+            ant_stick_name: "Procurando ANT+ USB...".into(),
+            ant_stick_error: None,
+            trainer_connected: false,
+            trainer_device_id: 0,
+            hrm_connected: false,
+            hrm_device_id: 0,
+            connected_dircon_clients: HashSet::new(),
+            active_vs_client: None,
+            zwift_virtual_shifting_active: false,
+            zwift_advertised_name: advertised_name,
+            ble_controller_state: "idle".into(),
+            ble_controller_name: None,
+            ble_controller_error: None,
+            power_watts: 0,
+            cadence_rpm: 0,
+            heart_rate_bpm: 0,
+            smoothed_cadence_rpm: 70.0,
+            last_pedaling_instant: Instant::now() - std::time::Duration::from_secs(10),
+            trainer_speed_kmh: 0.0,
+            zwift_grade_pct: 0.0,
+            wind_mps: 0.0,
+            crr: 0.004,
+            cwa: 0.51,
+            rider_weight_kg: initial_rider_kg,
+            bike_weight_kg: initial_bike_kg,
+            weight_source: initial_weight_src,
+            last_zwift_rider_weight: None,
+            last_zwift_bike_weight: None,
+            zwift_gear_ratio: NEUTRAL_PHYSICAL_RATIO,
+            gear_source: "padrão".into(),
+            cum_crank_revs: 0,
+            crank_rev_accum: 0.0,
+            last_crank_event_1024: 0,
+            last_tel_instant: Instant::now(),
+            virtual_gear: 11,
+            effective_gear_ratio: NEUTRAL_PHYSICAL_RATIO,
+            gear_grade_offset_pct: 0.0,
+            trainer_grade_pct: 0.0,
+            trainer_basic_resistance_pct: 20.0,
+            ftms_basic_override_pct: None,
+            virtual_speed_kmh: 0.0,
+            power_history: VecDeque::from(vec![0u16; 60]),
+            recorder: SessionRecorder::default(),
+            logs: VecDeque::with_capacity(MAX_LOG_LINES),
+        };
+        s.recompute_physics();
+        s
+    }
+
+    fn push_log(&mut self, msg: impl Into<String>) {
+        let msg = msg.into();
+        self.recorder.record_event(&msg);
+        if self.logs.len() >= MAX_LOG_LINES {
+            self.logs.pop_front();
+        }
+        self.logs.push_back(msg);
+    }
+
+    fn record_second_tick(&mut self) {
+        if self.power_history.len() >= 60 {
+            self.power_history.pop_front();
+        }
+        self.power_history.push_back(self.power_watts);
+
+        if self.recorder.is_active() {
+            let speed = if self.virtual_speed_kmh > 0.1 {
+                self.virtual_speed_kmh
+            } else {
+                self.trainer_speed_kmh
+            };
+            self.recorder.record_sample(SampleRecord {
+                kind: "sample",
+                t_sec: 0.0,
+                power: self.power_watts,
+                cadence: self.cadence_rpm,
+                heart_rate_bpm: self.heart_rate_bpm,
+                speed_kmh: (speed * 10.0).round() / 10.0,
+                virtual_gear: self.virtual_gear,
+                zwift_ratio: (self.zwift_gear_ratio * 100.0).round() / 100.0,
+                gear_factor: (self.config.gear_factor * 100.0).round() / 100.0,
+                effective_ratio: (self.effective_gear_ratio * 100.0).round() / 100.0,
+                zwift_grade_pct: (self.zwift_grade_pct * 100.0).round() / 100.0,
+                gear_offset_pct: (self.gear_grade_offset_pct * 100.0).round() / 100.0,
+                trainer_grade_pct: (self.trainer_grade_pct * 100.0).round() / 100.0,
+                trainer_basic_pct: (self.trainer_basic_resistance_pct * 10.0).round() / 10.0,
+                control_mode: self.config.control_mode,
+                trainer_connected: self.trainer_connected,
+                zwift_connected: !self.connected_dircon_clients.is_empty(),
+                zwift_vs_active: self.zwift_virtual_shifting_active,
+            });
+        }
+    }
+
+    /// Processa pesos recebidos do Zwift (`PhysicalParam`).
+    /// Retorna `(ui_changed, config_changed)`:
+    /// - Em modo Manual (`use_custom_weight == true`), apenas memoriza os últimos valores do Zwift
+    ///   sem alterar o peso ativo nem o arquivo de configuração.
+    /// - Em modo Auto (`use_custom_weight == false`), sincroniza o peso ativo e atualiza o peso
+    ///   salvo em `config` para evitar queda de volta ao padrão (75+9) em reconexões ou ao reiniciar.
+    fn apply_zwift_weights(
+        &mut self,
+        rider_kg: Option<f64>,
+        bike_kg: Option<f64>,
+    ) -> (bool, bool) {
+        let mut seen_valid = false;
+        let mut weight_changed = false;
+
+        if let Some(bw) = bike_kg {
+            if bw.is_finite() && (2.0..=50.0).contains(&bw) {
+                let bw = (bw * 10.0).round() / 10.0;
+                self.last_zwift_bike_weight = Some(bw);
+                seen_valid = true;
+                if !self.config.use_custom_weight && (self.bike_weight_kg - bw).abs() >= 0.05 {
+                    self.bike_weight_kg = bw;
+                    self.config.bike_weight_kg = bw;
+                    weight_changed = true;
+                }
+            }
+        }
+
+        if let Some(rw) = rider_kg {
+            if rw.is_finite() && (30.0..=250.0).contains(&rw) {
+                let rw = (rw * 10.0).round() / 10.0;
+                self.last_zwift_rider_weight = Some(rw);
+                seen_valid = true;
+                if !self.config.use_custom_weight && (self.rider_weight_kg - rw).abs() >= 0.05 {
+                    self.rider_weight_kg = rw;
+                    self.config.rider_weight_kg = rw;
+                    weight_changed = true;
+                }
+            }
+        }
+
+        let mut ui_changed = weight_changed;
+        if !self.config.use_custom_weight && seen_valid && self.weight_source != "Zwift" {
+            self.weight_source = "Zwift".into();
+            ui_changed = true;
+        }
+
+        (ui_changed, weight_changed)
+    }
+
+    /// Alterna entre modo Manual e Auto Zwift (e opcionalmente atualiza valores manuais).
+    fn apply_weight_setting(
+        &mut self,
+        rider_weight_kg: Option<f64>,
+        bike_weight_kg: Option<f64>,
+        use_custom_weight: bool,
+    ) {
+        self.config.use_custom_weight = use_custom_weight;
+
+        if use_custom_weight {
+            let rw = rider_weight_kg
+                .filter(|v| v.is_finite())
+                .unwrap_or(self.rider_weight_kg)
+                .clamp(30.0, 250.0);
+            let bw = bike_weight_kg
+                .filter(|v| v.is_finite())
+                .unwrap_or(self.bike_weight_kg)
+                .clamp(2.0, 50.0);
+            let rw = (rw * 10.0).round() / 10.0;
+            let bw = (bw * 10.0).round() / 10.0;
+
+            self.config.rider_weight_kg = rw;
+            self.config.bike_weight_kg = bw;
+            self.rider_weight_kg = rw;
+            self.bike_weight_kg = bw;
+            self.weight_source = "Manual".into();
+        } else {
+            let rw = self
+                .last_zwift_rider_weight
+                .unwrap_or(self.config.rider_weight_kg);
+            let bw = self
+                .last_zwift_bike_weight
+                .unwrap_or(self.config.bike_weight_kg);
+            self.rider_weight_kg = rw;
+            self.bike_weight_kg = bw;
+            self.config.rider_weight_kg = rw;
+            self.config.bike_weight_kg = bw;
+            self.weight_source = if self.last_zwift_rider_weight.is_some()
+                || self.last_zwift_bike_weight.is_some()
+            {
+                "Zwift".into()
+            } else {
+                "Auto".into()
+            };
+        }
+    }
+
+    /// Ao desconectar o app de treino, mantém o último peso conhecido (sem voltar ao padrão 75+9),
+    /// mas relaxa inclinação/vento para 0% para não deixar o rolo travado na última subida.
+    fn on_training_app_disconnected(&mut self) {
+        self.zwift_virtual_shifting_active = false;
+        self.active_vs_client = None;
+        self.last_zwift_rider_weight = None;
+        self.last_zwift_bike_weight = None;
+        self.zwift_grade_pct = 0.0;
+        self.wind_mps = 0.0;
+        self.crr = 0.004;
+        self.cwa = 0.51;
+        self.ftms_basic_override_pct = None;
+        if !self.config.use_custom_weight {
+            self.weight_source = "Auto".into();
+        }
+    }
+
+    /// Aplica comando FTMS Simulation somente quando o protocolo nativo Zwift Virtual Shifting
+    /// NÃO está ativo (evita disputa entre FTMS 0x11 e Zwift HubCommand 0x04).
+    fn apply_ftms_simulation(
+        &mut self,
+        wind_mps: f64,
+        grade_pct: f64,
+        crr: f64,
+        cw: f64,
+    ) -> bool {
+        if self.zwift_virtual_shifting_active {
+            debug!(
+                "Ignorando FTMS Simulation ({:+.1}%) pois Zwift Virtual Shifting (0x04) está ativo",
+                grade_pct
+            );
+            return false;
+        }
+        self.ftms_basic_override_pct = None;
+        self.wind_mps = wind_mps;
+        self.zwift_grade_pct = grade_pct;
+        if crr > 0.0005 {
+            self.crr = crr;
+        }
+        if cw > 0.05 {
+            self.cwa = cw;
+        }
+        true
+    }
+
+    /// Aplica comando FTMS Basic Resistance (0x04) preservando o valor através de `recompute_physics()`
+    /// quando o protocolo nativo Zwift Virtual Shifting NÃO está ativo.
+    fn apply_ftms_basic_resistance(&mut self, level: f64) -> bool {
+        if self.zwift_virtual_shifting_active {
+            debug!(
+                "Ignorando FTMS Basic Resistance ({:.1}%) pois Zwift Virtual Shifting (0x04) está ativo",
+                level
+            );
+            return false;
+        }
+        self.ftms_basic_override_pct = Some(level.clamp(0.0, 100.0));
+        true
+    }
+
+    fn apply_ble_status(
+        &mut self,
+        state: String,
+        device_name: Option<String>,
+        error: Option<String>,
+    ) {
+        let prev_state = std::mem::replace(&mut self.ble_controller_state, state);
+        self.ble_controller_name = device_name.clone();
+        self.ble_controller_error = error.clone();
+
+        match self.ble_controller_state.as_str() {
+            "connected" => {
+                if let Some(name) = device_name {
+                    self.push_log(format!("Controle BLE conectado: {}", name));
+                }
+                if !self.connected_dircon_clients.is_empty() {
+                    self.push_log(
+                        "Aviso: controle BLE preso no ZwiftANT enquanto o Zwift está conectado — o Zwift não conseguirá parear este controle.",
+                    );
+                }
+            }
+            "idle" => {
+                if let Some(err) = error {
+                    self.push_log(format!("Controle BLE: {}", err));
+                } else if prev_state != "idle" {
+                    self.push_log("Controle BLE desconectado — Bluetooth liberado para o Zwift.");
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn apply_ble_shift(&mut self, delta: i8) -> bool {
+        if self.ble_controller_state != "connected" {
+            return false;
+        }
+        let next = ((self.virtual_gear as i16) + (delta as i16)).clamp(1, 24) as u8;
+        self.zwift_gear_ratio = ratio_from_gear_index(next);
+        self.gear_source = "BLE".into();
+        true
+    }
+
+    fn recompute_physics(&mut self) -> TrainerResistanceCommand {
+        let out = compute_trainer_target(&PhysicsInput {
+            zwift_grade_pct: self.zwift_grade_pct,
+            wind_mps: self.wind_mps,
+            crr: self.crr,
+            cwa: self.cwa,
+            rider_weight_kg: self.rider_weight_kg,
+            bike_weight_kg: self.bike_weight_kg,
+            zwift_gear_ratio: self.zwift_gear_ratio,
+            gear_factor: self.config.gear_factor,
+            cadence_rpm: self.cadence_rpm as f64,
+            smoothed_cadence_rpm: self.smoothed_cadence_rpm,
+            control_mode: self.config.control_mode,
+        });
+
+        let basic_pct = self
+            .ftms_basic_override_pct
+            .unwrap_or(out.target_basic_resistance_pct);
+
+        self.virtual_gear = out.virtual_gear;
+        self.effective_gear_ratio = out.effective_gear_ratio;
+        self.gear_grade_offset_pct = out.gear_grade_offset_pct;
+        self.trainer_grade_pct = out.target_grade_pct;
+        self.trainer_basic_resistance_pct = basic_pct;
+        self.virtual_speed_kmh = out.virtual_speed_kmh;
+
+        TrainerResistanceCommand {
+            mode: self.config.control_mode,
+            grade_pct: out.target_grade_pct,
+            crr: self.crr,
+            cwa: self.cwa,
+            basic_resistance_pct: basic_pct,
+            wind_mps: self.wind_mps,
+            rider_weight_kg: self.rider_weight_kg,
+            bike_weight_kg: self.bike_weight_kg,
+        }
+    }
+
+    fn snapshot(&self) -> UiStateSnapshot {
+        UiStateSnapshot {
+            config: self.config.clone(),
+            devices: DeviceSnapshot {
+                ant_stick_detected: self.ant_stick_detected,
+                ant_stick_name: self.ant_stick_name.clone(),
+                ant_stick_error: self.ant_stick_error.clone(),
+                trainer_connected: self.trainer_connected,
+                trainer_device_id: self.trainer_device_id,
+                hrm_connected: self.hrm_connected,
+                hrm_device_id: self.hrm_device_id,
+                zwift_connected: !self.connected_dircon_clients.is_empty(),
+                zwift_virtual_shifting_active: self.zwift_virtual_shifting_active,
+                zwift_advertised_name: self.zwift_advertised_name.clone(),
+                ble_controller_state: self.ble_controller_state.clone(),
+                ble_controller_name: self.ble_controller_name.clone(),
+                ble_controller_error: self.ble_controller_error.clone(),
+            },
+            telemetry: TelemetrySnapshot {
+                power_watts: self.power_watts,
+                cadence_rpm: self.cadence_rpm,
+                heart_rate_bpm: self.heart_rate_bpm,
+                speed_kmh: if self.virtual_speed_kmh > 0.1 {
+                    self.virtual_speed_kmh
+                } else {
+                    self.trainer_speed_kmh
+                },
+                zwift_grade_pct: self.zwift_grade_pct,
+                gear_grade_offset_pct: self.gear_grade_offset_pct,
+                trainer_grade_pct: self.trainer_grade_pct,
+                trainer_basic_resistance_pct: self.trainer_basic_resistance_pct,
+                virtual_gear: self.virtual_gear,
+                zwift_gear_ratio: self.zwift_gear_ratio,
+                effective_gear_ratio: self.effective_gear_ratio,
+                gear_source: self.gear_source.clone(),
+                rider_weight_kg: self.rider_weight_kg,
+                bike_weight_kg: self.bike_weight_kg,
+                weight_source: self.weight_source.clone(),
+                power_history: self.power_history.iter().copied().collect(),
+            },
+            recording: self.recorder.snapshot(),
+            logs: self.logs.iter().cloned().collect(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Bridge {
+    state: Arc<RwLock<InternalState>>,
+    ant_cmd_tx: watch::Sender<TrainerResistanceCommand>,
+    simulator_flag: Arc<AtomicBool>,
+    rescan_flag: Arc<AtomicBool>,
+    hrm_enabled_flag: Arc<AtomicBool>,
+    ble_cmd_tx: mpsc::UnboundedSender<BleShifterCommand>,
+    ui_tx: broadcast::Sender<UiStateSnapshot>,
+    _dircon_guard: Arc<crate::dircon::DirConHandle>,
+}
+
+impl Bridge {
+    pub async fn start(config: AppConfig) -> anyhow::Result<Self> {
+        let (dircon_ev_tx, mut dircon_ev_rx) = mpsc::unbounded_channel::<DirConEvent>();
+        let (dircon_tel_tx, _) = broadcast::channel::<TelemetryFrame>(32);
+        let (ant_ev_tx, mut ant_ev_rx) = mpsc::unbounded_channel::<AntEvent>();
+        let (ble_cmd_tx, ble_cmd_rx) = mpsc::unbounded_channel::<BleShifterCommand>();
+        let (ble_ev_tx, mut ble_ev_rx) = mpsc::unbounded_channel::<BleShifterEvent>();
+        let (ui_tx, _) = broadcast::channel::<UiStateSnapshot>(32);
+
+        let dircon_handle = start_dircon_server(
+            config.advertised_name.clone(),
+            dircon_ev_tx,
+            dircon_tel_tx.clone(),
+            true,
+        )
+        .await?;
+
+        let simulator_flag = Arc::new(AtomicBool::new(config.simulator_mode));
+        let rescan_flag = Arc::new(AtomicBool::new(false));
+        let hrm_enabled_flag = Arc::new(AtomicBool::new(config.hrm_enabled));
+
+        let mut initial = InternalState::new(config.clone(), dircon_handle.advertised_name.clone());
+        let initial_cmd = initial.recompute_physics();
+        initial.push_log(format!(
+            "Ponte Zwift ativa automaticamente como '{}' — abra o Zwift e pareie via rede/Wi-Fi.",
+            dircon_handle.advertised_name
+        ));
+
+        let (ant_cmd_tx, ant_cmd_rx) = watch::channel(initial_cmd);
+        let state = Arc::new(RwLock::new(initial));
+
+        // Inicia worker ANT+ USB (Canal 0 FE-C + Canal 1 HRM em thread dedicada)
+        spawn_ant_worker(
+            ant_ev_tx,
+            ant_cmd_rx,
+            Arc::clone(&simulator_flag),
+            Arc::clone(&rescan_flag),
+            Arc::clone(&hrm_enabled_flag),
+            config.preferred_ant_device_id,
+            config.preferred_hrm_device_id,
+        );
+
+        // Inicia task BLE opcional para Zwift Play / Click
+        spawn_ble_shifter_task(ble_cmd_rx, ble_ev_tx);
+
+        // Task central de eventos (ANT+ <-> DirCon <-> BLE <-> UI)
+        let state_loop = Arc::clone(&state);
+        let ant_cmd_loop = ant_cmd_tx.clone();
+        let ui_tx_loop = ui_tx.clone();
+        let dircon_tel_loop = dircon_tel_tx.clone();
+
+        tokio::spawn(async move {
+            let mut ui_tick = tokio::time::interval(std::time::Duration::from_millis(250));
+            let mut dircon_tick = tokio::time::interval(std::time::Duration::from_millis(250));
+            let mut one_sec_tick = tokio::time::interval(std::time::Duration::from_secs(1));
+
+            loop {
+                tokio::select! {
+                    Some(ev) = ant_ev_rx.recv() => {
+                        let mut s = state_loop.write().await;
+                        match ev {
+                            AntEvent::StickStatus { detected, name, error } => {
+                                let changed = s.ant_stick_detected != detected || s.ant_stick_name != name;
+                                s.ant_stick_detected = detected;
+                                s.ant_stick_name = name.clone();
+                                s.ant_stick_error = error.clone();
+                                if changed {
+                                    if detected {
+                                        s.push_log(format!("ANT+ pronto: {}", name));
+                                    } else if let Some(err) = error {
+                                        s.push_log(format!("ANT+: {}", err));
+                                    }
+                                }
+                            }
+                            AntEvent::TrainerConnected { device_id } => {
+                                s.trainer_connected = true;
+                                s.trainer_device_id = device_id;
+                                s.push_log(format!("Smart Trainer ANT+ FE-C conectado (ID {})", device_id));
+                                let cmd = s.recompute_physics();
+                                let _ = ant_cmd_loop.send(cmd);
+                            }
+                            AntEvent::TrainerDisconnected => {
+                                if s.trainer_connected {
+                                    s.push_log("Smart Trainer ANT+ desconectado");
+                                }
+                                s.trainer_connected = false;
+                                s.power_watts = 0;
+                                s.cadence_rpm = 0;
+                                s.trainer_speed_kmh = 0.0;
+                            }
+                            AntEvent::Telemetry { power_watts, cadence_rpm, speed_kmh } => {
+                                let dt = s.last_tel_instant.elapsed().as_secs_f64().clamp(0.0, 2.0);
+                                s.last_tel_instant = Instant::now();
+                                s.power_watts = power_watts;
+                                s.cadence_rpm = cadence_rpm;
+                                s.trainer_speed_kmh = speed_kmh;
+
+                                // Suaviza cadência (EMA tau=1.0s) para eliminar jitter no freio do rolo
+                                // e evita salto brusco ao parar/arrancar (segura 3s em coasting, relaxa suavemente p/ 70 RPM)
+                                if cadence_rpm >= 20 {
+                                    s.last_pedaling_instant = Instant::now();
+                                    let target_rpm = (cadence_rpm as f64).clamp(45.0, 125.0);
+                                    let alpha = (1.0 - (-dt / 1.0).exp()).clamp(0.05, 0.6);
+                                    s.smoothed_cadence_rpm +=
+                                        (target_rpm - s.smoothed_cadence_rpm) * alpha;
+                                } else if s.last_pedaling_instant.elapsed()
+                                    >= std::time::Duration::from_secs(3)
+                                {
+                                    let alpha = (1.0 - (-dt / 2.0).exp()).clamp(0.02, 0.3);
+                                    s.smoothed_cadence_rpm += (70.0 - s.smoothed_cadence_rpm) * alpha;
+                                }
+
+                                if cadence_rpm > 0 {
+                                    s.crank_rev_accum += (cadence_rpm as f64 / 60.0) * dt;
+                                    let whole = s.crank_rev_accum.floor() as u16;
+                                    if whole > 0 {
+                                        s.crank_rev_accum -= whole as f64;
+                                        s.cum_crank_revs = s.cum_crank_revs.wrapping_add(whole);
+                                        let ticks = ((whole as f64 / (cadence_rpm as f64 / 60.0)) * 1024.0).round() as u16;
+                                        s.last_crank_event_1024 = s.last_crank_event_1024.wrapping_add(ticks);
+                                    }
+                                }
+
+                                let cmd = s.recompute_physics();
+                                let _ = ant_cmd_loop.send(cmd);
+                                // Telemetria periódica já é enviada à UI pelo ui_tick (250ms),
+                                // evitando flood de serialização JSON no WebSocket.
+                                continue;
+                            }
+                            AntEvent::HrmConnected { device_id } => {
+                                let was_connected = s.hrm_connected;
+                                s.hrm_connected = true;
+                                s.hrm_device_id = device_id;
+                                if !was_connected {
+                                    s.push_log(format!(
+                                        "Monitor Cardíaco ANT+ HRM conectado (ID {})",
+                                        device_id
+                                    ));
+                                }
+                            }
+                            AntEvent::HrmDisconnected => {
+                                if s.hrm_connected {
+                                    s.push_log("Monitor Cardíaco ANT+ HRM desconectado");
+                                }
+                                s.hrm_connected = false;
+                                s.heart_rate_bpm = 0;
+                            }
+                            AntEvent::HeartRate { bpm } => {
+                                s.heart_rate_bpm = bpm;
+                                continue;
+                            }
+                        }
+                        let _ = ui_tx_loop.send(s.snapshot());
+                    }
+
+                    Some(ev) = dircon_ev_rx.recv() => {
+                        let mut s = state_loop.write().await;
+                        let mut push_ui_now = true;
+                        match ev {
+                            DirConEvent::ClientConnected { client_id, addr } => {
+                                s.connected_dircon_clients.insert(client_id);
+                                s.push_log(format!("App de treino conectado ({})", addr.ip()));
+                            }
+                            DirConEvent::ClientDisconnected { client_id } => {
+                                s.connected_dircon_clients.remove(&client_id);
+                                if s.connected_dircon_clients.is_empty() {
+                                    s.on_training_app_disconnected();
+                                    let reset_cmd = s.recompute_physics();
+                                    let _ = ant_cmd_loop.send(reset_cmd);
+                                    s.push_log("App de treino desconectado (inclinação relaxada para 0%)");
+                                } else if s.active_vs_client == Some(client_id) {
+                                    s.active_vs_client = None;
+                                    s.zwift_virtual_shifting_active = false;
+                                }
+                            }
+                            DirConEvent::ZwiftHandshakeCompleted { client_id } => {
+                                s.active_vs_client = Some(client_id);
+                                s.zwift_virtual_shifting_active = true;
+                                s.ftms_basic_override_pct = None;
+                                s.gear_source = "Zwift".into();
+                                s.push_log("Marcha Virtual nativa do Zwift ativada!");
+                                if s.ble_controller_state != "idle" {
+                                    s.push_log(
+                                        "Aviso: controle BLE ativo no ZwiftANT — desconecte-o aqui para o Zwift enxergar o Zwift Play.",
+                                    );
+                                }
+                            }
+                            DirConEvent::ZwiftCommand { client_id, cmd } => {
+                                // Se outro cliente mais antigo mandar comando após novo handshake, ignora
+                                if let Some(active_id) = s.active_vs_client {
+                                    if active_id != client_id && s.connected_dircon_clients.contains(&active_id) {
+                                        debug!(
+                                            "Ignorando ZwiftCommand de cliente antigo #{} (ativo #{})",
+                                            client_id, active_id
+                                        );
+                                        continue;
+                                    }
+                                }
+                                let mut discrete_change = false;
+                                if let Some(sim) = cmd.simulation {
+                                    s.ftms_basic_override_pct = None;
+                                    if let Some(g) = sim.incline_pct { s.zwift_grade_pct = g; }
+                                    if let Some(w) = sim.wind_mps { s.wind_mps = w; }
+                                    if let Some(c) = sim.cwa { if c > 0.05 { s.cwa = c; } }
+                                    if let Some(r) = sim.crr { if r > 0.0005 { s.crr = r; } }
+                                }
+                                let mut gear_ratio_changed = false;
+                                let prev_gear = s.virtual_gear;
+                                if let Some(phys) = cmd.physical {
+                                    if let Some(gr) = phys.gear_ratio_x10000 {
+                                        let ratio = gr as f64 / 10000.0;
+                                        if (ratio - s.zwift_gear_ratio).abs() > 0.001 {
+                                            s.zwift_gear_ratio = ratio;
+                                            s.active_vs_client = Some(client_id);
+                                            s.zwift_virtual_shifting_active = true;
+                                            s.gear_source = "Zwift".into();
+                                            gear_ratio_changed = true;
+                                            discrete_change = true;
+                                        }
+                                    }
+                                    let (ui_w_changed, cfg_w_changed) =
+                                        s.apply_zwift_weights(phys.rider_weight_kg, phys.bike_weight_kg);
+                                    if ui_w_changed {
+                                        discrete_change = true;
+                                    }
+                                    if cfg_w_changed {
+                                        s.config.save();
+                                        let msg = format!(
+                                            "Peso sincronizado do Zwift: {:.1} kg ciclista + {:.1} kg bike (total {:.1} kg)",
+                                            s.rider_weight_kg,
+                                            s.bike_weight_kg,
+                                            s.rider_weight_kg + s.bike_weight_kg
+                                        );
+                                        s.push_log(msg);
+                                    }
+                                }
+                                let new_cmd = s.recompute_physics();
+                                let _ = ant_cmd_loop.send(new_cmd);
+                                if gear_ratio_changed && s.virtual_gear != prev_gear {
+                                    let msg = format!(
+                                        "Zwift mudou marcha → {} (ratio {:.2} × {:.2} = {:.2})",
+                                        s.virtual_gear,
+                                        s.zwift_gear_ratio,
+                                        s.config.gear_factor,
+                                        s.effective_gear_ratio
+                                    );
+                                    s.push_log(msg);
+                                }
+                                push_ui_now = discrete_change;
+                            }
+                            DirConEvent::FtmsSimulation { client_id, wind_mps, grade_pct, crr, cw } => {
+                                let is_latest = s.connected_dircon_clients.iter().copied().max()
+                                    .is_none_or(|max_id| client_id >= max_id);
+                                if is_latest && s.apply_ftms_simulation(wind_mps, grade_pct, crr, cw) {
+                                    let new_cmd = s.recompute_physics();
+                                    let _ = ant_cmd_loop.send(new_cmd);
+                                }
+                                push_ui_now = false;
+                            }
+                            DirConEvent::FtmsBasicResistance { client_id, level } => {
+                                let is_latest = s.connected_dircon_clients.iter().copied().max()
+                                    .is_none_or(|max_id| client_id >= max_id);
+                                if is_latest && s.apply_ftms_basic_resistance(level) {
+                                    let new_cmd = s.recompute_physics();
+                                    let _ = ant_cmd_loop.send(new_cmd);
+                                }
+                                push_ui_now = false;
+                            }
+                        }
+                        if push_ui_now {
+                            let _ = ui_tx_loop.send(s.snapshot());
+                        }
+                    }
+
+                    Some(ev) = ble_ev_rx.recv() => {
+                        let mut s = state_loop.write().await;
+                        match ev {
+                            BleShifterEvent::Status { state: st, device_name, error } => {
+                                s.apply_ble_status(st, device_name, error);
+                            }
+                            BleShifterEvent::ShiftUp => {
+                                if s.apply_ble_shift(1) {
+                                    let new_cmd = s.recompute_physics();
+                                    let _ = ant_cmd_loop.send(new_cmd);
+                                    let gear_now = s.virtual_gear;
+                                    s.push_log(format!("BLE ↑ Marcha {}", gear_now));
+                                }
+                            }
+                            BleShifterEvent::ShiftDown => {
+                                if s.apply_ble_shift(-1) {
+                                    let new_cmd = s.recompute_physics();
+                                    let _ = ant_cmd_loop.send(new_cmd);
+                                    let gear_now = s.virtual_gear;
+                                    s.push_log(format!("BLE ↓ Marcha {}", gear_now));
+                                }
+                            }
+                        }
+                        let _ = ui_tx_loop.send(s.snapshot());
+                    }
+
+                    _ = dircon_tick.tick() => {
+                        let s = state_loop.read().await;
+                        if !s.connected_dircon_clients.is_empty() {
+                            let frame = TelemetryFrame {
+                                power_watts: s.power_watts,
+                                cadence_rpm: s.cadence_rpm,
+                                speed_kmh: if s.virtual_speed_kmh > 0.1 { s.virtual_speed_kmh } else { s.trainer_speed_kmh },
+                                heart_rate_bpm: if s.config.hrm_enabled { s.heart_rate_bpm } else { 0 },
+                                cum_crank_revs: s.cum_crank_revs,
+                                last_crank_event_1024: s.last_crank_event_1024,
+                            };
+                            let _ = dircon_tel_loop.send(frame);
+                        }
+                    }
+
+                    _ = one_sec_tick.tick() => {
+                        let mut s = state_loop.write().await;
+                        s.record_second_tick();
+                    }
+
+                    _ = ui_tick.tick() => {
+                        let s = state_loop.read().await;
+                        let _ = ui_tx_loop.send(s.snapshot());
+                    }
+                }
+            }
+        });
+
+        info!("ZwiftANT bridge iniciado com sucesso.");
+
+        Ok(Self {
+            state,
+            ant_cmd_tx,
+            simulator_flag,
+            rescan_flag,
+            hrm_enabled_flag,
+            ble_cmd_tx,
+            ui_tx,
+            _dircon_guard: Arc::new(dircon_handle),
+        })
+    }
+
+    pub async fn snapshot(&self) -> UiStateSnapshot {
+        self.state.read().await.snapshot()
+    }
+
+    pub fn subscribe_ui(&self) -> broadcast::Receiver<UiStateSnapshot> {
+        self.ui_tx.subscribe()
+    }
+
+    pub async fn set_gear_factor(&self, factor: f64) -> UiStateSnapshot {
+        if !factor.is_finite() {
+            return self.snapshot().await;
+        }
+        let mut s = self.state.write().await;
+        s.config.gear_factor = factor.clamp(0.25, 4.00);
+        s.config.save();
+        let cmd = s.recompute_physics();
+        let _ = self.ant_cmd_tx.send(cmd);
+        let msg = format!(
+            "Fator de Gear Ratio ajustado para {:.2}x (efetivo {:.2})",
+            s.config.gear_factor, s.effective_gear_ratio
+        );
+        s.push_log(msg);
+        let snap = s.snapshot();
+        let _ = self.ui_tx.send(snap.clone());
+        snap
+    }
+
+    pub async fn set_weights(
+        &self,
+        rider_weight_kg: Option<f64>,
+        bike_weight_kg: Option<f64>,
+        use_custom_weight: bool,
+    ) -> UiStateSnapshot {
+        if rider_weight_kg.is_some_and(|v| !v.is_finite())
+            || bike_weight_kg.is_some_and(|v| !v.is_finite())
+        {
+            return self.snapshot().await;
+        }
+        let mut s = self.state.write().await;
+        s.apply_weight_setting(rider_weight_kg, bike_weight_kg, use_custom_weight);
+        s.config.save();
+
+        let cmd = s.recompute_physics();
+        let _ = self.ant_cmd_tx.send(cmd);
+        let msg = if use_custom_weight {
+            format!(
+                "Peso fixado manualmente: {:.1} kg ciclista + {:.1} kg bike (total {:.1} kg)",
+                s.rider_weight_kg,
+                s.bike_weight_kg,
+                s.rider_weight_kg + s.bike_weight_kg
+            )
+        } else {
+            format!(
+                "Peso em modo Auto Zwift ({}): {:.1} kg + {:.1} kg bike",
+                s.weight_source, s.rider_weight_kg, s.bike_weight_kg
+            )
+        };
+        s.push_log(msg);
+        let snap = s.snapshot();
+        let _ = self.ui_tx.send(snap.clone());
+        snap
+    }
+
+    pub async fn toggle_recording(&self) -> UiStateSnapshot {
+        let mut s = self.state.write().await;
+        if s.recorder.is_active() {
+            if let Some(path) = s.recorder.stop() {
+                info!("Log de treino salvo em: {}", path);
+                s.push_log(format!("Gravação finalizada → {}", path));
+            }
+        } else {
+            let gf = s.config.gear_factor;
+            let rw = s.rider_weight_kg;
+            let bw = s.bike_weight_kg;
+            let cm = s.config.control_mode;
+            let tid = s.trainer_device_id;
+            let adv = s.zwift_advertised_name.clone();
+            match s.recorder.start(gf, rw, bw, cm, tid, &adv) {
+                Ok(path) => {
+                    info!("Gravando log de treino em: {}", path);
+                    s.push_log(format!("Gravando treino → {}", path));
+                }
+                Err(err) => {
+                    s.push_log(format!("Erro ao iniciar gravação de log: {}", err));
+                }
+            }
+        }
+        let snap = s.snapshot();
+        let _ = self.ui_tx.send(snap.clone());
+        snap
+    }
+
+    pub async fn stop_recording_on_exit(&self) {
+        let mut s = self.state.write().await;
+        if let Some(path) = s.recorder.stop() {
+            info!("Log de treino finalizado ao sair: {}", path);
+        }
+    }
+
+    pub async fn shutdown_on_exit(&self) {
+        self.stop_recording_on_exit().await;
+        let (done_tx, done_rx) = oneshot::channel();
+        if self
+            .ble_cmd_tx
+            .send(BleShifterCommand::Shutdown(done_tx))
+            .is_ok()
+        {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(3), done_rx).await;
+        }
+    }
+
+    pub async fn set_control_mode(&self, mode: ControlMode) -> UiStateSnapshot {
+        let mut s = self.state.write().await;
+        s.config.control_mode = mode;
+        s.config.save();
+        let cmd = s.recompute_physics();
+        let _ = self.ant_cmd_tx.send(cmd);
+        s.push_log(format!("Modo de resistência ANT+ alterado para {:?}", mode));
+        let snap = s.snapshot();
+        let _ = self.ui_tx.send(snap.clone());
+        snap
+    }
+
+    pub async fn set_simulator_mode(&self, enabled: bool) -> UiStateSnapshot {
+        let mut s = self.state.write().await;
+        s.config.simulator_mode = enabled;
+        s.config.save();
+        self.simulator_flag.store(enabled, Ordering::Relaxed);
+        s.push_log(if enabled {
+            "Modo Simulador ativado (gerando potência/cadência virtual)"
+        } else {
+            "Modo Hardware ANT+ real ativado"
+        });
+        let snap = s.snapshot();
+        let _ = self.ui_tx.send(snap.clone());
+        snap
+    }
+
+    pub async fn set_hrm_enabled(&self, enabled: bool) -> UiStateSnapshot {
+        let mut s = self.state.write().await;
+        s.config.hrm_enabled = enabled;
+        s.config.save();
+        self.hrm_enabled_flag.store(enabled, Ordering::Relaxed);
+        if !enabled {
+            s.hrm_connected = false;
+            s.heart_rate_bpm = 0;
+        }
+        s.push_log(if enabled {
+            "Frequência Cardíaca ANT+ (HRM) ativada — transmitindo via rede ao Zwift"
+        } else {
+            "Frequência Cardíaca ANT+ (HRM) desativada"
+        });
+        let snap = s.snapshot();
+        let _ = self.ui_tx.send(snap.clone());
+        snap
+    }
+
+    pub async fn shift_manual(&self, delta: i8) -> UiStateSnapshot {
+        let mut s = self.state.write().await;
+        let next = ((s.virtual_gear as i16) + (delta as i16)).clamp(1, 24) as u8;
+        s.zwift_gear_ratio = ratio_from_gear_index(next);
+        s.gear_source = "Manual".into();
+        let cmd = s.recompute_physics();
+        let _ = self.ant_cmd_tx.send(cmd);
+        let snap = s.snapshot();
+        let _ = self.ui_tx.send(snap.clone());
+        snap
+    }
+
+    pub async fn set_manual_gear(&self, gear: u8) -> UiStateSnapshot {
+        let mut s = self.state.write().await;
+        let clamped = gear.clamp(1, 24);
+        s.zwift_gear_ratio = ratio_from_gear_index(clamped);
+        s.gear_source = "Manual".into();
+        let cmd = s.recompute_physics();
+        let _ = self.ant_cmd_tx.send(cmd);
+        let snap = s.snapshot();
+        let _ = self.ui_tx.send(snap.clone());
+        snap
+    }
+
+    pub fn trigger_ant_rescan(&self) {
+        self.rescan_flag.store(true, Ordering::Relaxed);
+    }
+
+    pub async fn connect_ble_controller(&self) -> UiStateSnapshot {
+        let mut s = self.state.write().await;
+        if s.ble_controller_state != "idle" {
+            return s.snapshot();
+        }
+        if self.ble_cmd_tx.send(BleShifterCommand::Connect).is_ok() {
+            s.ble_controller_state = "scanning".into();
+            s.ble_controller_name = None;
+            s.ble_controller_error = None;
+        } else {
+            s.ble_controller_error = Some("Serviço BLE indisponível".into());
+        }
+        let snap = s.snapshot();
+        let _ = self.ui_tx.send(snap.clone());
+        snap
+    }
+
+    pub async fn disconnect_ble_controller(&self) -> UiStateSnapshot {
+        let mut s = self.state.write().await;
+        if s.ble_controller_state == "idle" || s.ble_controller_state == "disconnecting" {
+            return s.snapshot();
+        }
+        if self.ble_cmd_tx.send(BleShifterCommand::Disconnect).is_ok() {
+            s.ble_controller_state = "disconnecting".into();
+            s.ble_controller_error = None;
+        } else {
+            s.ble_controller_state = "idle".into();
+            s.ble_controller_name = None;
+            s.ble_controller_error = None;
+        }
+        let snap = s.snapshot();
+        let _ = self.ui_tx.send(snap.clone());
+        snap
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_state(use_custom_weight: bool, rider: f64, bike: f64) -> InternalState {
+        let mut cfg = AppConfig::default();
+        cfg.use_custom_weight = use_custom_weight;
+        cfg.rider_weight_kg = rider;
+        cfg.bike_weight_kg = bike;
+        InternalState::new(cfg, "KICKR CORE 0001".into())
+    }
+
+    #[test]
+    fn auto_mode_syncs_zwift_weight_and_keeps_it_on_disconnect() {
+        let mut s = make_state(false, 75.0, 9.0);
+        assert_eq!(s.weight_source, "Auto");
+
+        let (ui_changed, cfg_changed) = s.apply_zwift_weights(Some(92.4), Some(8.2));
+        assert!(ui_changed);
+        assert!(cfg_changed);
+        assert_eq!(s.rider_weight_kg, 92.4);
+        assert_eq!(s.bike_weight_kg, 8.2);
+        assert_eq!(s.config.rider_weight_kg, 92.4);
+        assert_eq!(s.config.bike_weight_kg, 8.2);
+        assert_eq!(s.weight_source, "Zwift");
+
+        // Repetição do mesmo peso não dispara gravação nem log extra
+        let (ui_changed2, cfg_changed2) = s.apply_zwift_weights(Some(92.4), Some(8.2));
+        assert!(!ui_changed2);
+        assert!(!cfg_changed2);
+
+        // Desconexão do Zwift mantém o último peso real sem voltar para 75+9
+        s.on_training_app_disconnected();
+        assert_eq!(s.rider_weight_kg, 92.4);
+        assert_eq!(s.bike_weight_kg, 8.2);
+        assert_eq!(s.weight_source, "Auto");
+    }
+
+    #[test]
+    fn auto_mode_marks_zwift_source_even_when_matching_default_and_ignores_invalid() {
+        let mut s = make_state(false, 75.0, 9.0);
+
+        // Valores fora da faixa (0 ou 0xFFFF = 655.35) são ignorados
+        let (ui_bad, cfg_bad) = s.apply_zwift_weights(Some(655.35), Some(0.0));
+        assert!(!ui_bad);
+        assert!(!cfg_bad);
+        assert_eq!(s.rider_weight_kg, 75.0);
+        assert_eq!(s.bike_weight_kg, 9.0);
+        assert_eq!(s.weight_source, "Auto");
+
+        // Peso igual ao salvo ainda confirma origem Zwift sem regravar disco
+        let (ui_same, cfg_same) = s.apply_zwift_weights(Some(75.0), Some(9.0));
+        assert!(ui_same);
+        assert!(!cfg_same);
+        assert_eq!(s.weight_source, "Zwift");
+    }
+
+    #[test]
+    fn manual_mode_never_overwritten_by_zwift_and_auto_restores_cached_zwift() {
+        let mut s = make_state(true, 88.0, 9.5);
+        assert_eq!(s.weight_source, "Manual");
+
+        // Zwift envia outro peso, mas modo Manual ignora completamente
+        let (ui_changed, cfg_changed) = s.apply_zwift_weights(Some(81.0), Some(7.8));
+        assert!(!ui_changed);
+        assert!(!cfg_changed);
+        assert_eq!(s.rider_weight_kg, 88.0);
+        assert_eq!(s.bike_weight_kg, 9.5);
+        assert_eq!(s.config.rider_weight_kg, 88.0);
+        assert_eq!(s.config.bike_weight_kg, 9.5);
+        assert_eq!(s.weight_source, "Manual");
+
+        // Quando o usuário escolhe explicitamente Auto Zwift, aplica imediatamente o valor em cache
+        s.apply_weight_setting(None, None, false);
+        assert!(!s.config.use_custom_weight);
+        assert_eq!(s.rider_weight_kg, 81.0);
+        assert_eq!(s.bike_weight_kg, 7.8);
+        assert_eq!(s.weight_source, "Zwift");
+
+        // Voltar para Manual sem digitar valores trava no peso atual sem pulo
+        s.apply_weight_setting(None, None, true);
+        assert!(s.config.use_custom_weight);
+        assert_eq!(s.rider_weight_kg, 81.0);
+        assert_eq!(s.bike_weight_kg, 7.8);
+        assert_eq!(s.weight_source, "Manual");
+    }
+
+    #[test]
+    fn switching_manual_to_auto_while_disconnected_keeps_saved_weight() {
+        let mut s = make_state(true, 90.0, 8.5);
+        s.apply_weight_setting(None, None, false);
+        assert!(!s.config.use_custom_weight);
+        assert_eq!(s.rider_weight_kg, 90.0);
+        assert_eq!(s.bike_weight_kg, 8.5);
+        assert_eq!(s.weight_source, "Auto");
+    }
+
+    #[test]
+    fn ble_shift_ignored_when_not_connected_and_warns_when_zwift_active() {
+        let mut s = make_state(false, 75.0, 9.0);
+        s.connected_dircon_clients.insert(1);
+        let initial_gear = s.virtual_gear;
+
+        // Shift BLE enquanto está idle ou disconnecting deve ser ignorado
+        assert!(!s.apply_ble_shift(1));
+        assert_eq!(s.virtual_gear, initial_gear);
+
+        s.apply_ble_status(
+            "connected".into(),
+            Some("Zwift Play FB21".into()),
+            None,
+        );
+        assert!(
+            s.logs.iter().any(|l| l.contains("Zwift está conectado")),
+            "deve registrar aviso de conflito quando Zwift já está conectado"
+        );
+        assert!(s.apply_ble_shift(1));
+        s.recompute_physics();
+        assert_eq!(s.virtual_gear, initial_gear + 1);
+        assert_eq!(s.gear_source, "BLE");
+
+        // Ao iniciar desconexão, eventos residuais de shift não alteram marcha
+        s.apply_ble_status("disconnecting".into(), None, None);
+        assert!(!s.apply_ble_shift(1));
+
+        // Ao concluir desconexão sem erro, registra liberação do Bluetooth
+        s.apply_ble_status("idle".into(), None, None);
+        assert!(
+            s.logs.iter().any(|l| l.contains("Bluetooth liberado")),
+            "deve registrar liberação do Bluetooth ao desconectar"
+        );
+    }
+
+    #[test]
+    fn ftms_is_ignored_when_zwift_virtual_shifting_active_and_basic_resistance_persists() {
+        let mut s = make_state(false, 75.0, 9.0);
+
+        // Sem Zwift Virtual Shifting: FTMS Basic Resistance persiste após recompute_physics()
+        assert!(s.apply_ftms_basic_resistance(67.5));
+        let cmd1 = s.recompute_physics();
+        assert!((cmd1.basic_resistance_pct - 67.5).abs() < 1e-6);
+        assert!((s.trainer_basic_resistance_pct - 67.5).abs() < 1e-6);
+
+        // FTMS Simulation limpa override de Basic Resistance e aplica inclinação
+        assert!(s.apply_ftms_simulation(1.5, 5.5, 0.005, 0.45));
+        let cmd2 = s.recompute_physics();
+        assert!((s.zwift_grade_pct - 5.5).abs() < 1e-6);
+        assert!((cmd2.grade_pct - 5.5).abs() < 0.05);
+
+        // Com Zwift Virtual Shifting ativo: FTMS Simulation e Basic Resistance são ignorados
+        s.zwift_virtual_shifting_active = true;
+        assert!(!s.apply_ftms_simulation(0.0, 0.0, 0.004, 0.51));
+        assert!(!s.apply_ftms_basic_resistance(10.0));
+        assert!((s.zwift_grade_pct - 5.5).abs() < 1e-6);
+
+        // Ao desconectar app de treino, relaxa inclinação e vento para 0% mantendo o peso
+        s.on_training_app_disconnected();
+        let cmd3 = s.recompute_physics();
+        assert_eq!(s.zwift_grade_pct, 0.0);
+        assert_eq!(s.wind_mps, 0.0);
+        assert!(cmd3.grade_pct.abs() < 0.05);
+    }
+}

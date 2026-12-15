@@ -1,0 +1,12 @@
+{
+  "gear_factor": 1.0,
+  "control_mode": "simulation_grade",
+  "simulator_mode": false,
+  "advertised_name": "KICKR CORE 0001",
+  "preferred_ant_device_id": 0,
+  "hrm_enabled": true,
+  "preferred_hrm_device_id": 0,
+  "rider_weight_kg": 75.0,
+  "bike_weight_kg": 9.0,
+  "use_custom_weight": false
+}

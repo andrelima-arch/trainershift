@@ -1,0 +1,9 @@
+# Build do Cargo
+/target/
+
+# Gravações de treino e logs de sessão (dados pessoais)
+/logs/
+*.jsonl
+
+# Configuração local do usuário (use zwift-ant.example.json como modelo)
+/zwift-ant.json

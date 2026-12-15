@@ -1,0 +1,171 @@
+//! Camada de janela desktop nativa (Windows WebView2 via `tao` + `wry`).
+//!
+//! Abre a interface gráfica moderna (Neumorphic Soft-UI) em uma janela nativa
+//! independente, mantendo o aplicativo como um único executável sem depender de
+//! janelas de navegador ou das limitações visuais do PowerShell/CMD.
+
+use anyhow::{Context, Result};
+use std::path::PathBuf;
+use tao::dpi::LogicalSize;
+use tao::event::{Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoop};
+use tao::platform::run_return::EventLoopExtRunReturn;
+use tao::window::{Icon, WindowBuilder};
+use wry::{WebContext, WebViewBuilder};
+
+#[cfg(target_os = "windows")]
+mod win_console {
+    use std::ffi::c_void;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetConsoleWindow() -> *mut c_void;
+        fn GetConsoleProcessList(lpdw_process_list: *mut u32, dw_process_count: u32) -> u32;
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn ShowWindow(h_wnd: *mut c_void, n_cmd_show: i32) -> i32;
+    }
+
+    /// Se o executável foi aberto por duplo clique no Explorer (console dedicado apenas
+    /// a este processo), oculta a janela preta de console para deixar somente a UI moderna.
+    /// Se foi iniciado dentro do PowerShell / Windows Terminal, mantém o terminal intocado.
+    pub fn hide_owned_console_if_standalone() {
+        unsafe {
+            let mut pids = [0u32; 4];
+            let count = GetConsoleProcessList(pids.as_mut_ptr(), pids.len() as u32);
+            if count <= 1 {
+                let hwnd = GetConsoleWindow();
+                if !hwnd.is_null() {
+                    const SW_HIDE: i32 = 0;
+                    ShowWindow(hwnd, SW_HIDE);
+                }
+            }
+        }
+    }
+}
+
+/// Gera um ícone RGBA 64x64 procedural (quadrado arredondado azul-índigo com "Z" branco)
+/// para a barra de título e barra de tarefas do Windows, sem depender de arquivos externos.
+fn build_app_icon() -> Option<Icon> {
+    const SIZE: usize = 64;
+    let mut rgba = vec![0u8; SIZE * SIZE * 4];
+    let radius = 15.0_f32;
+    let size_f = SIZE as f32;
+
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let fx = x as f32 + 0.5;
+            let fy = y as f32 + 0.5;
+
+            // Distância SDF para retângulo arredondado
+            let half = size_f * 0.5 - 2.0;
+            let cx = (fx - size_f * 0.5).abs() - (half - radius);
+            let cy = (fy - size_f * 0.5).abs() - (half - radius);
+            let outside = cx.max(0.0).hypot(cy.max(0.0));
+            let inside = cx.max(cy).min(0.0);
+            let dist = outside + inside - radius;
+
+            let alpha = (0.7 - dist).clamp(0.0, 1.0);
+            if alpha <= 0.001 {
+                continue;
+            }
+
+            // Gradiente azul vibrante (#38BDF8 -> #2563EB -> #4338CA)
+            let t = ((fx + fy) / (2.0 * size_f)).clamp(0.0, 1.0);
+            let (r, g, b) = if t < 0.5 {
+                let k = t * 2.0;
+                (
+                    56.0 + (37.0 - 56.0) * k,
+                    189.0 + (99.0 - 189.0) * k,
+                    248.0 + (235.0 - 248.0) * k,
+                )
+            } else {
+                let k = (t - 0.5) * 2.0;
+                (
+                    37.0 + (67.0 - 37.0) * k,
+                    99.0 + (56.0 - 99.0) * k,
+                    235.0 + (202.0 - 235.0) * k,
+                )
+            };
+
+            // Letra "Z" geométrica branca no centro
+            let nx = (fx - 18.0) / 28.0; // 0..1
+            let ny = (fy - 18.0) / 28.0; // 0..1
+            let in_bounds = (0.0..=1.0).contains(&nx) && (0.0..=1.0).contains(&ny);
+            let is_z = in_bounds
+                && (ny <= 0.21 || ny >= 0.79 || ((1.0 - nx) - ny).abs() <= 0.16);
+
+            let idx = (y * SIZE + x) * 4;
+            if is_z {
+                rgba[idx] = 255;
+                rgba[idx + 1] = 255;
+                rgba[idx + 2] = 255;
+            } else {
+                rgba[idx] = r.round() as u8;
+                rgba[idx + 1] = g.round() as u8;
+                rgba[idx + 2] = b.round() as u8;
+            }
+            rgba[idx + 3] = (alpha * 255.0).round() as u8;
+        }
+    }
+
+    Icon::from_rgba(rgba, SIZE as u32, SIZE as u32).ok()
+}
+
+fn webview_data_dir() -> PathBuf {
+    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+        let dir = PathBuf::from(local_app_data).join("ZwiftANT").join("WebView2");
+        let _ = std::fs::create_dir_all(&dir);
+        return dir;
+    }
+    std::env::temp_dir().join("ZwiftANT-WebView2")
+}
+
+/// Abre a janela nativa do ZwiftANT apontando para o servidor HTTP/WebSocket local.
+/// Bloqueia a thread principal até o usuário fechar a janela e então retorna com segurança.
+pub fn run_desktop_window(ui_port: u16) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    win_console::hide_owned_console_if_standalone();
+
+    let mut event_loop = EventLoop::new();
+
+    let mut builder = WindowBuilder::new()
+        .with_title("ZwiftANT — Marcha Virtual")
+        .with_inner_size(LogicalSize::new(1240.0, 820.0))
+        .with_min_inner_size(LogicalSize::new(940.0, 680.0))
+        .with_resizable(true);
+
+    if let Some(icon) = build_app_icon() {
+        builder = builder.with_window_icon(Some(icon));
+    }
+
+    let window = builder
+        .build(&event_loop)
+        .context("Falha ao criar janela desktop nativa")?;
+
+    let mut web_context = WebContext::new(Some(webview_data_dir()));
+    let url = format!("http://127.0.0.1:{}", ui_port);
+
+    let _webview = WebViewBuilder::new_with_web_context(&mut web_context)
+        .with_url(&url)
+        .with_background_color((228, 235, 245, 255))
+        .with_devtools(cfg!(debug_assertions))
+        .build(&window)
+        .context("Falha ao inicializar WebView2 para a interface gráfica")?;
+
+    event_loop.run_return(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+
+        if let Event::WindowEvent {
+            event: WindowEvent::CloseRequested,
+            ..
+        } = event
+        {
+            *control_flow = ControlFlow::Exit;
+        }
+    });
+
+    Ok(())
+}

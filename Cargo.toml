@@ -1,0 +1,29 @@
+[package]
+name = "zwift-ant"
+version = "0.1.0"
+edition = "2024"
+description = "Ponte ANT+ FE-C (ThinkRider X2Max) para Marcha Virtual nativa no Zwift"
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+axum = { version = "0.8", features = ["ws"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+mdns-sd = "0.13"
+uuid = { version = "1", features = ["v4"] }
+rusb = { version = "0.9", features = ["vendored"] }
+btleplug = "0.11"
+futures = "0.3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+anyhow = "1"
+local-ip-address = "0.6"
+ratatui = "0.29"
+crossterm = "0.28"
+tao = "0.38"
+wry = "0.58"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true

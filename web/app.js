@@ -1,0 +1,722 @@
+const el = (id) => document.getElementById(id);
+
+let latestState = null;
+let systemLogs = [];
+let activeTab = "cockpit";
+let logFilter = "all";
+let logQuery = "";
+let weightDirty = false;
+let bleConfirmArmed = false;
+let bleConfirmTimer = null;
+
+function disarmBleConfirm() {
+  bleConfirmArmed = false;
+  if (bleConfirmTimer) {
+    clearTimeout(bleConfirmTimer);
+    bleConfirmTimer = null;
+  }
+}
+
+const GEAR_RING_CIRCUMFERENCE = 2 * Math.PI * 74; // ~464.956
+
+// --------------------------------------------------------------------------
+// Inicialização de controles dinâmicos
+// --------------------------------------------------------------------------
+
+function buildCassette() {
+  const bar = el("cassetteBar");
+  bar.innerHTML = "";
+  for (let g = 1; g <= 24; g++) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cassette-stop";
+    btn.dataset.gear = String(g);
+    btn.title = `Marcha ${g} / 24`;
+    btn.setAttribute("aria-label", `Ir para marcha ${g}`);
+    btn.addEventListener("click", () => post("/api/gear", { gear: g }));
+    bar.appendChild(btn);
+  }
+}
+
+function initTheme() {
+  const saved = localStorage.getItem("zwiftant-theme") || "light";
+  applyTheme(saved);
+}
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+  localStorage.setItem("zwiftant-theme", theme);
+  el("iconMoon").classList.toggle("hidden", theme === "dark");
+  el("iconSun").classList.toggle("hidden", theme !== "dark");
+}
+
+function setActiveTab(tab) {
+  activeTab = tab;
+  el("tabCockpit").classList.toggle("active", tab === "cockpit");
+  el("tabLogs").classList.toggle("active", tab === "logs");
+  el("viewCockpit").classList.toggle("hidden", tab !== "cockpit");
+  el("viewLogs").classList.toggle("hidden", tab !== "logs");
+  if (tab === "logs") {
+    fetchLogs();
+  }
+}
+
+// --------------------------------------------------------------------------
+// Comunicação API & WebSocket
+// --------------------------------------------------------------------------
+
+async function post(url, body = {}) {
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (res.ok) {
+      const snap = await res.json();
+      render(snap);
+    }
+  } catch (err) {
+    console.error("Erro na requisição:", err);
+  }
+}
+
+async function fetchState() {
+  try {
+    const res = await fetch("/api/state", { cache: "no-store" });
+    if (res.ok) {
+      render(await res.json());
+    }
+  } catch (err) {
+    console.error("Erro ao buscar estado inicial:", err);
+  }
+}
+
+async function fetchLogs() {
+  try {
+    const res = await fetch("/api/logs", { cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data.lines) && data.lines.length > 0) {
+        systemLogs = data.lines;
+      } else if (latestState && Array.isArray(latestState.logs)) {
+        systemLogs = latestState.logs;
+      }
+      renderLogs();
+    }
+  } catch (_) {}
+}
+
+function connectWebSocket() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${proto}://${location.host}/ws`);
+  ws.onmessage = (ev) => {
+    try {
+      render(JSON.parse(ev.data));
+    } catch (err) {
+      console.error("Erro ao processar WebSocket:", err);
+    }
+  };
+  ws.onclose = () => {
+    setTimeout(connectWebSocket, 1000);
+  };
+}
+
+// --------------------------------------------------------------------------
+// Helpers visuais (curva suave SVG, slider, tempo)
+// --------------------------------------------------------------------------
+
+function formatDuration(sec) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+}
+
+function formatSigned(val, digits = 1) {
+  const n = Number(val || 0);
+  return `${n >= 0 ? "+" : ""}${n.toFixed(digits)}%`;
+}
+
+function setDot(id, status) {
+  el(id).className = `status-dot ${status}`;
+}
+
+function updateSliderVisual(val) {
+  const min = 0.25;
+  const max = 4.0;
+  const clamped = Math.min(max, Math.max(min, val));
+  const pct = ((clamped - min) / (max - min)) * 100;
+  el("factorFill").style.width = `${pct.toFixed(2)}%`;
+  el("sliderPct").textContent = `${clamped.toFixed(2)}×`;
+}
+
+function renderPowerWave(history) {
+  const areaPath = el("waveAreaPath");
+  const linePath = el("waveLinePath");
+  const tipMarker = el("waveTipMarker");
+  const hint = el("chartEmptyHint");
+
+  const values = Array.isArray(history) && history.length > 1 ? history : new Array(60).fill(0);
+  const peak = Math.max(...values, 0);
+  el("powerPeakBadge").textContent = `Pico ${peak} W`;
+  hint.classList.toggle("hidden-hint", peak > 0);
+
+  const W = 460;
+  const H = 100;
+  const padX = 8;
+  const padTop = 12;
+  const baseY = 88;
+  const maxScale = Math.max(peak * 1.15, 100);
+  const stepX = (W - padX * 2) / (values.length - 1);
+
+  const pts = values.map((v, i) => ({
+    x: padX + i * stepX,
+    y: baseY - (Math.max(0, v) / maxScale) * (baseY - padTop),
+  }));
+
+  // Curva cúbica suave (Catmull-Rom → Bezier)
+  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(pts.length - 1, i + 2)];
+
+    const cp1x = p1.x + (p2.x - p0.x) / 6;
+    const cp1y = Math.min(baseY, Math.max(padTop - 4, p1.y + (p2.y - p0.y) / 6));
+    const cp2x = p2.x - (p3.x - p1.x) / 6;
+    const cp2y = Math.min(baseY, Math.max(padTop - 4, p2.y - (p3.y - p1.y) / 6));
+
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  }
+
+  const last = pts[pts.length - 1];
+  const area = `${d} L ${last.x.toFixed(1)} ${H} L ${pts[0].x.toFixed(1)} ${H} Z`;
+
+  linePath.setAttribute("d", d);
+  areaPath.setAttribute("d", area);
+
+  // Posiciona marcador circular perfeitamente proporcional fora da distorção SVG
+  const leftPct = (last.x / W) * 100;
+  const topPct = (last.y / H) * 100;
+  tipMarker.style.left = `calc(8px + (100% - 16px) * ${(leftPct / 100).toFixed(4)})`;
+  tipMarker.style.top = `calc(8px + (100% - 12px) * ${(topPct / 100).toFixed(4)})`;
+}
+
+// --------------------------------------------------------------------------
+// Renderização principal do estado
+// --------------------------------------------------------------------------
+
+function render(state) {
+  latestState = state;
+  const { config, devices, telemetry, recording, logs } = state;
+
+  // Badge global no topo
+  const badge = el("globalBadge");
+  const badgeTxt = el("globalBadgeText");
+  if (devices.zwift_connected && devices.zwift_virtual_shifting_active && devices.trainer_connected) {
+    badgeTxt.textContent = "Marcha Virtual Ativa";
+    badge.className = "status-pill status-ok";
+  } else if (devices.zwift_connected && devices.trainer_connected) {
+    badgeTxt.textContent = "Zwift + Rolo Conectados";
+    badge.className = "status-pill status-ok";
+  } else if (devices.trainer_connected) {
+    badgeTxt.textContent = "Rolo OK · Aguardando Zwift";
+    badge.className = "status-pill status-warn";
+  } else if (devices.ant_stick_detected) {
+    badgeTxt.textContent = "ANT+ OK · Pedale p/ acordar rolo";
+    badge.className = "status-pill status-warn";
+  } else {
+    badgeTxt.textContent = "Aguardando ANT+ USB";
+    badge.className = "status-pill status-muted";
+  }
+
+  // Botão de gravação + rodapé
+  const recBtn = el("btnRecord");
+  const recTxt = el("btnRecordText");
+  const recStripDot = el("recStripDot");
+  const recStripTxt = el("txtRecordingStatus");
+
+  if (recording && recording.active) {
+    recBtn.classList.add("recording");
+    recTxt.textContent = `REC ${formatDuration(recording.elapsed_sec)} · ${recording.samples} pts`;
+    recStripDot.classList.add("active");
+    recStripTxt.textContent = `Gravando: ${recording.file_path || "logs/treino.jsonl"}`;
+  } else {
+    recBtn.classList.remove("recording");
+    recTxt.textContent = "Gravar Treino";
+    recStripDot.classList.remove("active");
+    if (recording && recording.last_saved_file) {
+      recStripTxt.textContent = `Último log salvo: ${recording.last_saved_file}`;
+    } else {
+      recStripTxt.innerHTML = `Pronto para gravar treino (atalho <kbd>L</kbd>)`;
+    }
+  }
+
+  // Marcha Virtual + Gauge Radial
+  const gear = Math.min(24, Math.max(1, telemetry.virtual_gear || 11));
+  el("virtualGear").textContent = gear;
+  el("zwiftRatio").textContent = telemetry.zwift_gear_ratio.toFixed(2);
+  el("factorInline").textContent = config.gear_factor.toFixed(2);
+  el("effectiveRatio").textContent = telemetry.effective_gear_ratio.toFixed(2);
+  el("gearSourceBadge").textContent = telemetry.gear_source;
+
+  const arc = el("gearArc");
+  const gearProgress = gear / 24;
+  arc.style.strokeDasharray = `${GEAR_RING_CIRCUMFERENCE.toFixed(1)}`;
+  arc.style.strokeDashoffset = `${(GEAR_RING_CIRCUMFERENCE * (1 - gearProgress)).toFixed(1)}`;
+
+  const fillPct = ((gear - 1) / 23) * 100;
+  el("cassetteFill").style.width = `${fillPct.toFixed(2)}%`;
+
+  document.querySelectorAll(".cassette-stop").forEach((node) => {
+    node.classList.toggle("active", Number(node.dataset.gear) === gear);
+  });
+
+  // Fator de Gear Ratio
+  el("factorBadge").textContent = `${config.gear_factor.toFixed(2)}×`;
+  const slider = el("factorSlider");
+  if (document.activeElement !== slider) {
+    slider.value = config.gear_factor.toFixed(2);
+    updateSliderVisual(config.gear_factor);
+  }
+
+  document.querySelectorAll(".preset-tile").forEach((btn) => {
+    const val = Number(btn.dataset.factor);
+    btn.classList.toggle("active", Math.abs(val - config.gear_factor) < 0.015);
+  });
+
+  // Modo ANT+
+  document.querySelectorAll("#controlModeGroup .seg-pill").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.mode === config.control_mode);
+  });
+
+  // Peso configurável (Auto Zwift vs Manual)
+  const isManualWeight = Boolean(config.use_custom_weight);
+  const activeRiderKg = Number(telemetry.rider_weight_kg ?? config.rider_weight_kg ?? 75.0);
+  const activeBikeKg = Number(telemetry.bike_weight_kg ?? config.bike_weight_kg ?? 9.0);
+  const weightSrc = telemetry.weight_source || (isManualWeight ? "Manual" : "Auto");
+  const totalKg = activeRiderKg + activeBikeKg;
+  const weightBadge = el("weightSourceBadge");
+  if (weightBadge) {
+    weightBadge.textContent = `${weightSrc} · ${totalKg.toFixed(1)} kg`;
+  }
+  document.querySelectorAll("#weightModeGroup .seg-pill").forEach((btn) => {
+    const mode = btn.dataset.weightMode;
+    btn.classList.toggle("active", isManualWeight ? mode === "manual" : mode === "auto");
+  });
+  const weightForm = el("weightForm");
+  const riderInput = el("riderWeightInput");
+  const bikeInput = el("bikeWeightInput");
+  const btnWeightSave = el("btnWeightSave");
+  if (weightForm) weightForm.classList.toggle("is-auto", !isManualWeight);
+  if (riderInput) riderInput.disabled = !isManualWeight;
+  if (bikeInput) bikeInput.disabled = !isManualWeight;
+  if (btnWeightSave) btnWeightSave.classList.toggle("hidden", !isManualWeight);
+  if (!isManualWeight) {
+    weightDirty = false;
+  }
+  const editingWeight =
+    isManualWeight && (weightDirty || (weightForm && weightForm.contains(document.activeElement)));
+  if (!editingWeight) {
+    if (riderInput) riderInput.value = activeRiderKg.toFixed(1);
+    if (bikeInput) bikeInput.value = activeBikeKg.toFixed(1);
+  }
+
+  // Telemetria & Onda de Potência
+  el("valPower").textContent = telemetry.power_watts;
+  el("valCadence").textContent = telemetry.cadence_rpm;
+  const hrVal = Number(telemetry.heart_rate_bpm || 0);
+  el("valHeartRate").textContent = hrVal > 0 ? String(hrVal) : "--";
+  el("valSpeed").textContent = telemetry.speed_kmh.toFixed(1);
+  renderPowerWave(telemetry.power_history);
+
+  el("valZwiftGrade").textContent = formatSigned(telemetry.zwift_grade_pct, 1);
+  const offset = Number(telemetry.gear_grade_offset_pct || 0);
+  const offsetTag = offset < -0.05 ? "alívio" : offset > 0.05 ? "carga" : "neutro";
+  el("valGearOffset").textContent = `${formatSigned(offset, 1)} (${offsetTag})`;
+
+  if (config.control_mode === "basic_resistance") {
+    el("valTrainerGrade").textContent = `${telemetry.trainer_basic_resistance_pct.toFixed(0)}% res`;
+  } else {
+    el("valTrainerGrade").textContent = formatSigned(telemetry.trainer_grade_pct, 1);
+  }
+
+  // Simulador toggle
+  el("chkSimulator").checked = config.simulator_mode;
+
+  // Dispositivos
+  if (devices.ant_stick_detected) {
+    setDot("dotAntStick", "ok");
+    el("txtAntStick").textContent = devices.ant_stick_name;
+  } else {
+    setDot("dotAntStick", "err");
+    el("txtAntStick").textContent = devices.ant_stick_error || "Dongle ANT+ não detectado";
+  }
+
+  if (devices.trainer_connected) {
+    setDot("dotTrainer", "ok");
+    el("txtTrainer").textContent = config.simulator_mode
+      ? "Simulador Virtual ativo (ID #2026)"
+      : `ThinkRider X2Max (ID #${devices.trainer_device_id || "auto"})`;
+  } else {
+    setDot("dotTrainer", devices.ant_stick_detected ? "warn" : "");
+    el("txtTrainer").textContent = "Aguardando sinal do ThinkRider X2Max...";
+  }
+
+  const hrmBtn = el("btnHrmToggle");
+  if (!config.hrm_enabled) {
+    setDot("dotHrm", "");
+    el("txtHrm").textContent = "Desativado (clique para reativar canal ANT+)";
+    if (hrmBtn) hrmBtn.textContent = "Ativar";
+  } else if (devices.hrm_connected) {
+    setDot("dotHrm", "ok");
+    const hrSuffix = hrVal > 0 ? ` · ${hrVal} bpm` : "";
+    el("txtHrm").textContent = config.simulator_mode
+      ? `Simulador HRM (ID #2027)${hrSuffix}`
+      : `Sensor ANT+ (ID #${devices.hrm_device_id || "auto"})${hrSuffix}`;
+    if (hrmBtn) hrmBtn.textContent = "Desativar";
+  } else {
+    setDot("dotHrm", devices.ant_stick_detected ? "warn" : "");
+    el("txtHrm").textContent = "Procurando Garmin / cinta ANT+ (Canal 1)...";
+    if (hrmBtn) hrmBtn.textContent = "Desativar";
+  }
+
+  if (devices.zwift_connected) {
+    setDot("dotZwift", "ok");
+    el("txtZwift").textContent = devices.zwift_virtual_shifting_active
+      ? `Conectado com Marcha Virtual (${devices.zwift_advertised_name})`
+      : `Conectado como ${devices.zwift_advertised_name}`;
+  } else {
+    setDot("dotZwift", "warn");
+    el("txtZwift").textContent = `Pareie "${devices.zwift_advertised_name}" (Wi-Fi/Rede)`;
+  }
+
+  const bleBtn = el("btnBleToggle");
+  const txtBle = el("txtBle");
+  const bleState = devices.ble_controller_state || "idle";
+  if (bleState !== "idle" || !devices.zwift_connected) {
+    disarmBleConfirm();
+  }
+
+  txtBle.classList.remove("text-warn");
+  bleBtn.classList.remove("btn-warn");
+  bleBtn.disabled = false;
+
+  if (bleState === "connected") {
+    const devName = devices.ble_controller_name || "Zwift Controller";
+    if (devices.zwift_connected) {
+      setDot("dotBle", "warn");
+      txtBle.textContent = `Conectado (${devName}) · bloqueia controle no Zwift`;
+      txtBle.classList.add("text-warn");
+      bleBtn.classList.add("btn-warn");
+    } else {
+      setDot("dotBle", "ok");
+      txtBle.textContent = `Conectado: ${devName}`;
+    }
+    bleBtn.textContent = "Desconectar";
+  } else if (bleState === "scanning") {
+    setDot("dotBle", "warn");
+    txtBle.textContent = "Procurando Zwift Play / Click via BLE...";
+    bleBtn.textContent = "Cancelar";
+  } else if (bleState === "disconnecting") {
+    setDot("dotBle", "warn");
+    txtBle.textContent = "Desconectando e liberando Bluetooth...";
+    bleBtn.textContent = "Liberando...";
+    bleBtn.disabled = true;
+  } else if (bleConfirmArmed) {
+    setDot("dotBle", "warn");
+    txtBle.textContent = "Aviso: vai tirar o controle do Zwift · clique de novo p/ confirmar";
+    txtBle.classList.add("text-warn");
+    bleBtn.textContent = "Confirmar BLE";
+    bleBtn.classList.add("btn-warn");
+  } else {
+    setDot("dotBle", devices.ble_controller_error ? "err" : "");
+    txtBle.textContent =
+      devices.ble_controller_error || "No Zwift, pareie direto no jogo · BLE só p/ outros apps";
+    bleBtn.textContent = "Conectar";
+  }
+  txtBle.title = txtBle.textContent;
+
+  // Fallback de contagem caso logs do sistema ainda não tenham carregado
+  if (systemLogs.length === 0 && Array.isArray(logs)) {
+    systemLogs = logs;
+    renderLogs();
+  }
+}
+
+function renderLogs() {
+  const count = systemLogs.length;
+  el("logCountBadge").textContent = count > 99 ? "99+" : String(count);
+
+  if (activeTab !== "logs") return;
+
+  const stream = el("logStream");
+  const query = logQuery.trim().toLowerCase();
+  const filtered = systemLogs.filter((line) => {
+    const upper = line.toUpperCase();
+    if (logFilter === "warn" && !upper.includes("WARN") && !upper.includes("ERROR") && !upper.includes("ERRO")) {
+      return false;
+    }
+    if (logFilter === "info" && (upper.includes("WARN") || upper.includes("ERROR") || upper.includes("ERRO"))) {
+      return false;
+    }
+    if (query && !line.toLowerCase().includes(query)) {
+      return false;
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    stream.innerHTML = `<div class="log-empty">Nenhum registro encontrado para o filtro atual.</div>`;
+    return;
+  }
+
+  const wasNearBottom = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 60;
+  stream.innerHTML = "";
+  const frag = document.createDocumentFragment();
+  filtered.forEach((line) => {
+    const div = document.createElement("div");
+    const upper = line.toUpperCase();
+    div.className = "log-line";
+    if (upper.includes("ERROR") || upper.includes("ERRO")) {
+      div.classList.add("lvl-err");
+    } else if (upper.includes("WARN")) {
+      div.classList.add("lvl-warn");
+    }
+    div.textContent = line;
+    frag.appendChild(div);
+  });
+  stream.appendChild(frag);
+  if (wasNearBottom) {
+    stream.scrollTop = stream.scrollHeight;
+  }
+}
+
+// --------------------------------------------------------------------------
+// Eventos da UI & Atalhos de Teclado
+// --------------------------------------------------------------------------
+
+buildCassette();
+initTheme();
+
+el("tabCockpit").addEventListener("click", () => setActiveTab("cockpit"));
+el("tabLogs").addEventListener("click", () => setActiveTab("logs"));
+
+el("btnTheme").addEventListener("click", () => {
+  const current = document.documentElement.getAttribute("data-theme") || "light";
+  applyTheme(current === "light" ? "dark" : "light");
+});
+
+el("btnRecord").addEventListener("click", () => post("/api/recording/toggle"));
+el("btnShiftDown").addEventListener("click", () => post("/api/shift", { delta: -1 }));
+el("btnShiftUp").addEventListener("click", () => post("/api/shift", { delta: 1 }));
+
+document.querySelectorAll(".preset-tile").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const val = Number(btn.dataset.factor);
+    updateSliderVisual(val);
+    post("/api/gear-factor", { gear_factor: val });
+  });
+});
+
+el("factorSlider").addEventListener("input", (e) => {
+  const val = Number(e.target.value);
+  updateSliderVisual(val);
+  el("factorBadge").textContent = `${val.toFixed(2)}×`;
+  el("factorInline").textContent = val.toFixed(2);
+});
+
+el("factorSlider").addEventListener("change", (e) => {
+  post("/api/gear-factor", { gear_factor: Number(e.target.value) });
+});
+
+el("customFactorForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = el("customFactorInput");
+  const raw = String(input.value || "").replace(",", ".");
+  const val = parseFloat(raw);
+  if (!Number.isNaN(val) && val >= 0.25 && val <= 4.0) {
+    post("/api/gear-factor", { gear_factor: val });
+    input.value = "";
+    input.blur();
+  }
+});
+
+document.querySelectorAll("#controlModeGroup .seg-pill").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    post("/api/control-mode", { control_mode: btn.dataset.mode });
+  });
+});
+
+function cancelWeightEdit() {
+  weightDirty = false;
+  if (latestState) {
+    render(latestState);
+  }
+}
+
+el("riderWeightInput").addEventListener("input", () => {
+  weightDirty = true;
+});
+el("bikeWeightInput").addEventListener("input", () => {
+  weightDirty = true;
+});
+el("riderWeightInput").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.target.blur();
+    cancelWeightEdit();
+  }
+});
+el("bikeWeightInput").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.target.blur();
+    cancelWeightEdit();
+  }
+});
+
+document.querySelectorAll("#weightModeGroup .seg-pill").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    const wantManual = btn.dataset.weightMode === "manual";
+    const currentlyManual = Boolean(latestState?.config?.use_custom_weight);
+    if (wantManual === currentlyManual) return;
+    weightDirty = false;
+    await post("/api/weight", { use_custom_weight: wantManual });
+    if (wantManual) {
+      const riderEl = el("riderWeightInput");
+      if (riderEl) {
+        riderEl.focus();
+        riderEl.select();
+      }
+    }
+  });
+});
+
+el("weightForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!latestState?.config?.use_custom_weight) return;
+  const riderEl = el("riderWeightInput");
+  const bikeEl = el("bikeWeightInput");
+  const rw = parseFloat(String(riderEl.value || "").replace(",", "."));
+  const bw = parseFloat(String(bikeEl.value || "").replace(",", "."));
+  if (Number.isNaN(rw) || Number.isNaN(bw)) return;
+  const clampedRw = Math.min(250, Math.max(30, rw));
+  const clampedBw = Math.min(50, Math.max(2, bw));
+  weightDirty = false;
+  riderEl.blur();
+  bikeEl.blur();
+  await post("/api/weight", {
+    rider_weight_kg: clampedRw,
+    bike_weight_kg: clampedBw,
+    use_custom_weight: true,
+  });
+  const btn = el("btnWeightSave");
+  if (btn) {
+    btn.textContent = "Salvo!";
+    setTimeout(() => {
+      btn.textContent = "Salvar";
+    }, 1200);
+  }
+});
+
+el("btnHrmToggle").addEventListener("click", () => {
+  const currentlyEnabled = latestState ? Boolean(latestState.config.hrm_enabled) : true;
+  post("/api/hrm", { enabled: !currentlyEnabled });
+});
+
+el("chkSimulator").addEventListener("change", (e) => {
+  post("/api/simulator", { enabled: e.target.checked });
+});
+
+el("btnAntRescan").addEventListener("click", () => post("/api/ant/rescan"));
+
+el("btnBleToggle").addEventListener("click", () => {
+  const bleState = latestState?.devices?.ble_controller_state || "idle";
+  if (bleState === "disconnecting") {
+    return;
+  }
+  if (bleState !== "idle") {
+    disarmBleConfirm();
+    post("/api/ble/disconnect");
+    return;
+  }
+  if (latestState?.devices?.zwift_connected && !bleConfirmArmed) {
+    bleConfirmArmed = true;
+    bleConfirmTimer = setTimeout(() => {
+      disarmBleConfirm();
+      if (latestState) render(latestState);
+    }, 6000);
+    render(latestState);
+    return;
+  }
+  disarmBleConfirm();
+  post("/api/ble/connect");
+});
+
+// Filtros da aba Logs
+document.querySelectorAll("#logFilterGroup .seg-pill").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    logFilter = btn.dataset.filter;
+    document.querySelectorAll("#logFilterGroup .seg-pill").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+    });
+    renderLogs();
+  });
+});
+
+el("logSearchInput").addEventListener("input", (e) => {
+  logQuery = e.target.value || "";
+  renderLogs();
+});
+
+el("btnCopyLogs").addEventListener("click", async () => {
+  const btn = el("btnCopyLogs");
+  try {
+    await navigator.clipboard.writeText(systemLogs.join("\n"));
+    btn.textContent = "Copiado!";
+    setTimeout(() => {
+      btn.textContent = "Copiar";
+    }, 1500);
+  } catch (_) {}
+});
+
+// Atalhos de teclado globais
+window.addEventListener("keydown", (e) => {
+  if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+
+  if (e.key === "ArrowRight" || e.key === "]") {
+    e.preventDefault();
+    post("/api/shift", { delta: 1 });
+  } else if (e.key === "ArrowLeft" || e.key === "[") {
+    e.preventDefault();
+    post("/api/shift", { delta: -1 });
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    if (latestState) {
+      const next = Math.min(4.0, Math.round((latestState.config.gear_factor + 0.05) * 100) / 100);
+      post("/api/gear-factor", { gear_factor: next });
+    }
+  } else if (e.key === "ArrowDown") {
+    e.preventDefault();
+    if (latestState) {
+      const next = Math.max(0.25, Math.round((latestState.config.gear_factor - 0.05) * 100) / 100);
+      post("/api/gear-factor", { gear_factor: next });
+    }
+  } else if (e.key === "l" || e.key === "L") {
+    e.preventDefault();
+    post("/api/recording/toggle");
+  } else if (e.key === "1") {
+    setActiveTab("cockpit");
+  } else if (e.key === "2") {
+    setActiveTab("logs");
+  }
+});
+
+// Inicialização
+updateSliderVisual(1.0);
+renderPowerWave([]);
+fetchState();
+connectWebSocket();
+fetchLogs();
+setInterval(fetchLogs, 1500);

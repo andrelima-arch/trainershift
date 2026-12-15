@@ -1,0 +1,908 @@
+//! Servidor Wahoo Direct Connect (DirCon / WFTNP v1) + anúncio mDNS `_wahoo-fitness-tnp._tcp.local.`.
+//!
+//! Encapsula os serviços GATT (FTMS, Cycling Power, Device Info e Serviço de Marcha Virtual da Zwift)
+//! sobre TCP local para que o Zwift rodando no mesmo PC Windows reconheça o rolo automaticamente
+//! com suporte nativo a Marcha Virtual — sem exigir Bluetooth extra nem configuração manual de rede.
+
+use crate::ftms::*;
+use crate::zwift_proto::{self, HubCommand, HubRidingData, ZwiftRxMessage};
+use mdns_sd::{ServiceDaemon, ServiceInfo};
+use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{RwLock, broadcast, mpsc, oneshot};
+use tracing::{debug, info, warn};
+use uuid::Uuid;
+
+pub const DIRCON_VERSION: u8 = 0x01;
+pub const DIRCON_DEFAULT_PORT: u16 = 36866;
+
+// Opcodes WFTNP v1
+pub const MSG_DISCOVER_SERVICES: u8 = 0x01;
+pub const MSG_DISCOVER_CHARACTERISTICS: u8 = 0x02;
+pub const MSG_READ_CHARACTERISTIC: u8 = 0x03;
+pub const MSG_WRITE_CHARACTERISTIC: u8 = 0x04;
+pub const MSG_ENABLE_NOTIFICATIONS: u8 = 0x05;
+pub const MSG_UNSOLICITED_NOTIFICATION: u8 = 0x06;
+
+// Response codes WFTNP v1
+pub const RESP_SUCCESS: u8 = 0x00;
+pub const RESP_UNKNOWN_MSG: u8 = 0x01;
+pub const RESP_SERVICE_NOT_FOUND: u8 = 0x03;
+pub const RESP_CHAR_NOT_FOUND: u8 = 0x04;
+
+// Flags de propriedade de característica no WFTNP
+pub const PROP_READ: u8 = 0x01;
+pub const PROP_WRITE: u8 = 0x02;
+pub const PROP_NOTIFY: u8 = 0x04;
+
+/// Eventos emitidos pelo servidor DirCon para o orquestrador central (`bridge.rs`).
+#[derive(Debug, Clone)]
+pub enum DirConEvent {
+    ClientConnected {
+        client_id: u64,
+        addr: SocketAddr,
+    },
+    ClientDisconnected {
+        client_id: u64,
+    },
+    ZwiftHandshakeCompleted {
+        client_id: u64,
+    },
+    ZwiftCommand {
+        client_id: u64,
+        cmd: HubCommand,
+    },
+    FtmsSimulation {
+        client_id: u64,
+        wind_mps: f64,
+        grade_pct: f64,
+        crr: f64,
+        cw: f64,
+    },
+    FtmsBasicResistance {
+        client_id: u64,
+        level: f64,
+    },
+}
+
+/// Telemetria enviada pelo orquestrador para todos os clientes Zwift/FTMS conectados via DirCon.
+#[derive(Debug, Clone, Default)]
+pub struct TelemetryFrame {
+    pub power_watts: u16,
+    pub cadence_rpm: u8,
+    pub speed_kmh: f64,
+    pub heart_rate_bpm: u8,
+    pub cum_crank_revs: u16,
+    pub last_crank_event_1024: u16,
+}
+
+#[derive(Debug, Clone)]
+struct CharDef {
+    uuid: Uuid,
+    props: u8,
+    read_value: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+struct ServiceDef {
+    uuid: Uuid,
+    chars: Vec<CharDef>,
+}
+
+struct GattTable {
+    services: Vec<ServiceDef>,
+    char_map: HashMap<Uuid, CharDef>,
+}
+
+impl GattTable {
+    fn build(advertised_name: &str) -> Self {
+        let model = advertised_name
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let model = if model.is_empty() {
+            "KICKR CORE".to_string()
+        } else {
+            model
+        };
+
+        let services = vec![
+            ServiceDef {
+                uuid: SVC_DEVICE_INFO,
+                chars: vec![
+                    CharDef {
+                        uuid: CHAR_MANUFACTURER,
+                        props: PROP_READ,
+                        read_value: b"Wahoo Fitness".to_vec(),
+                    },
+                    CharDef {
+                        uuid: CHAR_MODEL_NUMBER,
+                        props: PROP_READ,
+                        read_value: model.into_bytes(),
+                    },
+                    CharDef {
+                        uuid: CHAR_SERIAL_NUMBER,
+                        props: PROP_READ,
+                        read_value: b"ZWANT0001".to_vec(),
+                    },
+                    CharDef {
+                        uuid: CHAR_FIRMWARE_REV,
+                        props: PROP_READ,
+                        read_value: b"1.5.36".to_vec(),
+                    },
+                    CharDef {
+                        uuid: CHAR_HARDWARE_REV,
+                        props: PROP_READ,
+                        read_value: b"1".to_vec(),
+                    },
+                ],
+            },
+            ServiceDef {
+                uuid: SVC_CYCLING_POWER,
+                chars: vec![
+                    CharDef {
+                        uuid: CHAR_CP_MEASUREMENT,
+                        props: PROP_NOTIFY,
+                        read_value: vec![],
+                    },
+                    CharDef {
+                        uuid: CHAR_CP_FEATURE,
+                        props: PROP_READ,
+                        read_value: cp_feature_bytes().to_vec(),
+                    },
+                    CharDef {
+                        uuid: CHAR_SENSOR_LOCATION,
+                        props: PROP_READ,
+                        read_value: vec![13], // Rear Hub
+                    },
+                ],
+            },
+            ServiceDef {
+                uuid: SVC_HEART_RATE,
+                chars: vec![
+                    CharDef {
+                        uuid: CHAR_HR_MEASUREMENT,
+                        props: PROP_NOTIFY,
+                        read_value: vec![],
+                    },
+                    CharDef {
+                        uuid: CHAR_BODY_SENSOR_LOCATION,
+                        props: PROP_READ,
+                        read_value: vec![2], // Wrist (Garmin Instinct 2)
+                    },
+                ],
+            },
+            ServiceDef {
+                uuid: SVC_FTMS,
+                chars: vec![
+                    CharDef {
+                        uuid: CHAR_FTMS_FEATURE,
+                        props: PROP_READ,
+                        read_value: ftms_feature_bytes().to_vec(),
+                    },
+                    CharDef {
+                        uuid: CHAR_INDOOR_BIKE_DATA,
+                        props: PROP_NOTIFY,
+                        read_value: vec![],
+                    },
+                    CharDef {
+                        uuid: CHAR_SUPPORTED_RESISTANCE_RANGE,
+                        props: PROP_READ,
+                        read_value: supported_resistance_range_bytes().to_vec(),
+                    },
+                    CharDef {
+                        uuid: CHAR_SUPPORTED_POWER_RANGE,
+                        props: PROP_READ,
+                        read_value: supported_power_range_bytes().to_vec(),
+                    },
+                    CharDef {
+                        uuid: CHAR_FTMS_CONTROL_POINT,
+                        props: PROP_WRITE | PROP_NOTIFY,
+                        read_value: vec![],
+                    },
+                    CharDef {
+                        uuid: CHAR_FTMS_STATUS,
+                        props: PROP_NOTIFY,
+                        read_value: vec![0x04], // Started / Resumed by user
+                    },
+                ],
+            },
+            ServiceDef {
+                uuid: SVC_ZWIFT_FC82,
+                chars: vec![
+                    CharDef {
+                        uuid: CHAR_ZWIFT_ASYNC,
+                        props: PROP_NOTIFY,
+                        read_value: vec![],
+                    },
+                    CharDef {
+                        uuid: CHAR_ZWIFT_SYNC_RX,
+                        props: PROP_WRITE,
+                        read_value: vec![],
+                    },
+                    CharDef {
+                        uuid: CHAR_ZWIFT_SYNC_TX,
+                        props: PROP_READ | PROP_NOTIFY,
+                        read_value: zwift_proto::RIDE_ON.to_vec(),
+                    },
+                    CharDef {
+                        uuid: CHAR_ZWIFT_EXTRA,
+                        props: PROP_READ | PROP_WRITE | PROP_NOTIFY,
+                        read_value: vec![],
+                    },
+                ],
+            },
+            ServiceDef {
+                uuid: SVC_ZWIFT_CUSTOM,
+                chars: vec![
+                    CharDef {
+                        uuid: CHAR_ZWIFT_ASYNC,
+                        props: PROP_NOTIFY,
+                        read_value: vec![],
+                    },
+                    CharDef {
+                        uuid: CHAR_ZWIFT_SYNC_RX,
+                        props: PROP_WRITE,
+                        read_value: vec![],
+                    },
+                    CharDef {
+                        uuid: CHAR_ZWIFT_SYNC_TX,
+                        props: PROP_READ | PROP_NOTIFY,
+                        read_value: zwift_proto::RIDE_ON.to_vec(),
+                    },
+                    CharDef {
+                        uuid: CHAR_ZWIFT_EXTRA,
+                        props: PROP_READ | PROP_WRITE | PROP_NOTIFY,
+                        read_value: vec![],
+                    },
+                ],
+            },
+        ];
+
+        let mut char_map = HashMap::new();
+        for svc in &services {
+            for ch in &svc.chars {
+                char_map.insert(ch.uuid, ch.clone());
+            }
+        }
+
+        Self { services, char_map }
+    }
+}
+
+/// Constrói um pacote binário WFTNP v1 (header de 6 bytes + payload).
+pub fn build_packet(msg_id: u8, seq: u8, resp_code: u8, payload: &[u8]) -> Vec<u8> {
+    let len = payload.len() as u16;
+    let mut pkt = Vec::with_capacity(6 + payload.len());
+    pkt.push(DIRCON_VERSION);
+    pkt.push(msg_id);
+    pkt.push(seq);
+    pkt.push(resp_code);
+    pkt.extend_from_slice(&len.to_be_bytes());
+    pkt.extend_from_slice(payload);
+    pkt
+}
+
+pub fn build_notification(char_uuid: Uuid, value: &[u8]) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(16 + value.len());
+    payload.extend_from_slice(char_uuid.as_bytes());
+    payload.extend_from_slice(value);
+    build_packet(MSG_UNSOLICITED_NOTIFICATION, 0x00, RESP_SUCCESS, &payload)
+}
+
+#[allow(dead_code)]
+enum MdnsAdvertiser {
+    #[cfg(target_os = "windows")]
+    Bonjour(crate::bonjour_win::BonjourRegistration),
+    MdnsSd(ServiceDaemon),
+}
+
+pub struct DirConHandle {
+    #[allow(dead_code)]
+    pub port: u16,
+    pub advertised_name: String,
+    _mdns: Option<MdnsAdvertiser>,
+}
+
+/// Inicia o servidor DirCon (TCP + mDNS automático via Bonjour no Windows ou mdns-sd).
+pub async fn start_dircon_server(
+    advertised_name: String,
+    event_tx: mpsc::UnboundedSender<DirConEvent>,
+    telemetry_tx: broadcast::Sender<TelemetryFrame>,
+    enable_mdns: bool,
+) -> anyhow::Result<DirConHandle> {
+    // Tenta porta padrão 36866; se estiver em uso, escolhe porta livre automaticamente
+    let listener = match TcpListener::bind(("0.0.0.0", DIRCON_DEFAULT_PORT)).await {
+        Ok(l) => l,
+        Err(_) => TcpListener::bind(("0.0.0.0", 0)).await?,
+    };
+    let port = listener.local_addr()?.port();
+    let gatt = Arc::new(GattTable::build(&advertised_name));
+
+    let mdns = if enable_mdns {
+        match register_mdns(&advertised_name, port) {
+            Ok((adv, backend)) => {
+                info!(
+                    "DirCon mDNS ativo ({}): '{}' em _wahoo-fitness-tnp._tcp.local. porta {}",
+                    backend, advertised_name, port
+                );
+                Some(adv)
+            }
+            Err(err) => {
+                warn!(
+                    "Falha ao registrar mDNS DirCon (TCP continua ativo na porta {}): {}",
+                    port, err
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let next_client_id = Arc::new(AtomicU64::new(1));
+
+    tokio::spawn(async move {
+        loop {
+            match listener.accept().await {
+                Ok((stream, addr)) => {
+                    let client_id = next_client_id.fetch_add(1, Ordering::Relaxed);
+                    info!("Zwift/DirCon #{} conectado de {}", client_id, addr);
+                    let _ = stream.set_nodelay(true);
+                    let _ = event_tx.send(DirConEvent::ClientConnected { client_id, addr });
+                    let gatt = Arc::clone(&gatt);
+                    let ev_tx = event_tx.clone();
+                    let tel_rx = telemetry_tx.subscribe();
+                    tokio::spawn(async move {
+                        handle_client(client_id, stream, addr, gatt, ev_tx.clone(), tel_rx).await;
+                        let _ = ev_tx.send(DirConEvent::ClientDisconnected { client_id });
+                        info!("Zwift/DirCon #{} desconectado: {}", client_id, addr);
+                    });
+                }
+                Err(e) => {
+                    warn!("Erro ao aceitar conexão DirCon: {}", e);
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+            }
+        }
+    });
+
+    Ok(DirConHandle {
+        port,
+        advertised_name,
+        _mdns: mdns,
+    })
+}
+
+fn register_mdns(instance_name: &str, port: u16) -> anyhow::Result<(MdnsAdvertiser, &'static str)> {
+    let props = [
+        ("serial-number", "ZWANT0001"),
+        ("mac-address", "AA-BB-CC-DD-EE-01"),
+        ("ble-service-uuids", "1826,1818,180D,180A,FC82"),
+    ];
+
+    // No Windows, prioriza o serviço nativo Apple Bonjour (dnssd.dll) usado pelo Zwift
+    #[cfg(target_os = "windows")]
+    {
+        match crate::bonjour_win::BonjourRegistration::register(
+            instance_name,
+            "_wahoo-fitness-tnp._tcp",
+            port,
+            &props,
+        ) {
+            Ok(reg) => return Ok((MdnsAdvertiser::Bonjour(reg), "Bonjour/dnssd.dll")),
+            Err(err) => {
+                debug!("Bonjour/dnssd.dll indisponível ({}), usando mdns-sd...", err);
+            }
+        }
+    }
+
+    let mdns = ServiceDaemon::new()?;
+    let service_type = "_wahoo-fitness-tnp._tcp.local.";
+    let host_label: String = instance_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let host_name = format!("{}.local.", host_label.trim_matches('-'));
+
+    let ip = local_ip_address::local_ip()
+        .map(|ip| ip.to_string())
+        .unwrap_or_else(|_| "127.0.0.1".to_string());
+
+    let service_info = ServiceInfo::new(
+        service_type,
+        instance_name,
+        &host_name,
+        &ip,
+        port,
+        &props[..],
+    )?
+    .enable_addr_auto();
+
+    mdns.register(service_info)?;
+    Ok((MdnsAdvertiser::MdnsSd(mdns), "mdns-sd"))
+}
+
+async fn handle_client(
+    client_id: u64,
+    stream: TcpStream,
+    addr: SocketAddr,
+    gatt: Arc<GattTable>,
+    event_tx: mpsc::UnboundedSender<DirConEvent>,
+    mut telemetry_rx: broadcast::Receiver<TelemetryFrame>,
+) {
+    let (mut reader, mut writer) = stream.into_split();
+    let subscribed = Arc::new(RwLock::new(HashSet::<Uuid>::new()));
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let (writer_dead_tx, mut writer_dead_rx) = oneshot::channel::<()>();
+
+    // Task de escrita serializada no socket TCP (com timeout para detectar socket meio-aberto)
+    let writer_task = tokio::spawn(async move {
+        while let Some(pkt) = out_rx.recv().await {
+            match tokio::time::timeout(Duration::from_secs(3), writer.write_all(&pkt)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) | Err(_) => break,
+            }
+        }
+        let _ = writer_dead_tx.send(());
+    });
+
+    // Task de envio de notificações periódicas (FTMS, Cycling Power, Heart Rate, Zwift HubRidingData)
+    let sub_clone = Arc::clone(&subscribed);
+    let notify_tx = out_tx.clone();
+    let telemetry_task = tokio::spawn(async move {
+        let mut unknown1_counter: u32 = 0;
+        let mut hr_tick_div: u8 = 0;
+        let mut last_sent_hr: u8 = 0;
+        loop {
+            match telemetry_rx.recv().await {
+                Ok(frame) => {
+                    let subs = sub_clone.read().await;
+                    if subs.contains(&CHAR_INDOOR_BIKE_DATA) {
+                        let data = encode_indoor_bike_data(
+                            frame.speed_kmh,
+                            frame.cadence_rpm as f64,
+                            frame.power_watts as i16,
+                        );
+                        if notify_tx
+                            .send(build_notification(CHAR_INDOOR_BIKE_DATA, &data))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    if subs.contains(&CHAR_CP_MEASUREMENT) {
+                        let data = encode_cycling_power_measurement(
+                            frame.power_watts as i16,
+                            frame.cum_crank_revs,
+                            frame.last_crank_event_1024,
+                        );
+                        if notify_tx
+                            .send(build_notification(CHAR_CP_MEASUREMENT, &data))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    if subs.contains(&CHAR_HR_MEASUREMENT) {
+                        hr_tick_div = hr_tick_div.wrapping_add(1);
+                        if frame.heart_rate_bpm > 0
+                            && (hr_tick_div % 4 == 0 || frame.heart_rate_bpm != last_sent_hr)
+                        {
+                            last_sent_hr = frame.heart_rate_bpm;
+                            let data = encode_heart_rate_measurement(frame.heart_rate_bpm);
+                            if notify_tx
+                                .send(build_notification(CHAR_HR_MEASUREMENT, &data))
+                                .is_err()
+                            {
+                                break;
+                            }
+                        } else if frame.heart_rate_bpm == 0 {
+                            last_sent_hr = 0;
+                        }
+                    }
+                    if subs.contains(&CHAR_ZWIFT_ASYNC) {
+                        unknown1_counter = unknown1_counter.wrapping_add(1);
+                        let riding = HubRidingData {
+                            power: frame.power_watts as u32,
+                            cadence: frame.cadence_rpm as u32,
+                            speed_x100: (frame.speed_kmh.max(0.0) * 100.0).round() as u32,
+                            hr: frame.heart_rate_bpm as u32,
+                            unknown1: unknown1_counter,
+                            unknown2: 32972,
+                        };
+                        if notify_tx
+                            .send(build_notification(CHAR_ZWIFT_ASYNC, &riding.encode()))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+
+    // Loop de leitura de pacotes WFTNP v1 vindos do Zwift
+    // Encerra imediatamente se o writer detectar queda/timeout (socket meio-aberto).
+    let mut header = [0u8; 6];
+    loop {
+        let read_hdr_ok = tokio::select! {
+            biased;
+            _ = &mut writer_dead_rx => false,
+            res = reader.read_exact(&mut header) => res.is_ok(),
+        };
+        if !read_hdr_ok {
+            break;
+        }
+        let version = header[0];
+        let msg_id = header[1];
+        let seq = header[2];
+        let payload_len = u16::from_be_bytes([header[4], header[5]]) as usize;
+
+        if version != DIRCON_VERSION || payload_len > 4096 {
+            warn!(
+                "Pacote DirCon inválido de {} (ver={}, len={})",
+                addr, version, payload_len
+            );
+            break;
+        }
+
+        let mut payload = vec![0u8; payload_len];
+        if payload_len > 0 {
+            let read_body_ok = tokio::select! {
+                biased;
+                _ = &mut writer_dead_rx => false,
+                res = reader.read_exact(&mut payload) => res.is_ok(),
+            };
+            if !read_body_ok {
+                break;
+            }
+        }
+
+        debug!(
+            "DirCon RX from {} msg={} seq={} len={}",
+            addr, msg_id, seq, payload_len
+        );
+
+        match msg_id {
+            MSG_DISCOVER_SERVICES => {
+                let mut resp = Vec::with_capacity(gatt.services.len() * 16);
+                for svc in &gatt.services {
+                    resp.extend_from_slice(svc.uuid.as_bytes());
+                }
+                let _ = out_tx.send(build_packet(MSG_DISCOVER_SERVICES, seq, RESP_SUCCESS, &resp));
+            }
+            MSG_DISCOVER_CHARACTERISTICS => {
+                if payload.len() < 16 {
+                    let _ = out_tx.send(build_packet(
+                        MSG_DISCOVER_CHARACTERISTICS,
+                        seq,
+                        RESP_SERVICE_NOT_FOUND,
+                        &[],
+                    ));
+                    continue;
+                }
+                let svc_uuid = Uuid::from_slice(&payload[0..16]).unwrap();
+                if let Some(svc) = gatt.services.iter().find(|s| s.uuid == svc_uuid) {
+                    let mut resp = Vec::with_capacity(16 + svc.chars.len() * 17);
+                    resp.extend_from_slice(svc.uuid.as_bytes());
+                    for ch in &svc.chars {
+                        resp.extend_from_slice(ch.uuid.as_bytes());
+                        resp.push(ch.props);
+                    }
+                    let _ = out_tx.send(build_packet(
+                        MSG_DISCOVER_CHARACTERISTICS,
+                        seq,
+                        RESP_SUCCESS,
+                        &resp,
+                    ));
+                } else {
+                    let _ = out_tx.send(build_packet(
+                        MSG_DISCOVER_CHARACTERISTICS,
+                        seq,
+                        RESP_SERVICE_NOT_FOUND,
+                        svc_uuid.as_bytes(),
+                    ));
+                }
+            }
+            MSG_READ_CHARACTERISTIC => {
+                if payload.len() < 16 {
+                    let _ = out_tx.send(build_packet(
+                        MSG_READ_CHARACTERISTIC,
+                        seq,
+                        RESP_CHAR_NOT_FOUND,
+                        &[],
+                    ));
+                    continue;
+                }
+                let char_uuid = Uuid::from_slice(&payload[0..16]).unwrap();
+                if let Some(ch) = gatt.char_map.get(&char_uuid) {
+                    let mut resp = Vec::with_capacity(16 + ch.read_value.len());
+                    resp.extend_from_slice(char_uuid.as_bytes());
+                    resp.extend_from_slice(&ch.read_value);
+                    let _ = out_tx.send(build_packet(
+                        MSG_READ_CHARACTERISTIC,
+                        seq,
+                        RESP_SUCCESS,
+                        &resp,
+                    ));
+                } else {
+                    let _ = out_tx.send(build_packet(
+                        MSG_READ_CHARACTERISTIC,
+                        seq,
+                        RESP_CHAR_NOT_FOUND,
+                        char_uuid.as_bytes(),
+                    ));
+                }
+            }
+            MSG_WRITE_CHARACTERISTIC => {
+                if payload.len() < 16 {
+                    let _ = out_tx.send(build_packet(
+                        MSG_WRITE_CHARACTERISTIC,
+                        seq,
+                        RESP_CHAR_NOT_FOUND,
+                        &[],
+                    ));
+                    continue;
+                }
+                let char_uuid = Uuid::from_slice(&payload[0..16]).unwrap();
+                let value = &payload[16..];
+
+                if !gatt.char_map.contains_key(&char_uuid) {
+                    let _ = out_tx.send(build_packet(
+                        MSG_WRITE_CHARACTERISTIC,
+                        seq,
+                        RESP_CHAR_NOT_FOUND,
+                        char_uuid.as_bytes(),
+                    ));
+                    continue;
+                }
+
+                // Responde ACK do Write DirCon
+                let _ = out_tx.send(build_packet(
+                    MSG_WRITE_CHARACTERISTIC,
+                    seq,
+                    RESP_SUCCESS,
+                    &payload,
+                ));
+
+                // Processa lógica específica da característica escrita
+                if char_uuid == CHAR_FTMS_CONTROL_POINT {
+                    handle_ftms_write(client_id, value, &out_tx, &event_tx);
+                } else if char_uuid == CHAR_ZWIFT_SYNC_RX {
+                    handle_zwift_write(client_id, value, &out_tx, &event_tx);
+                }
+            }
+            MSG_ENABLE_NOTIFICATIONS => {
+                if payload.len() < 17 {
+                    let _ = out_tx.send(build_packet(
+                        MSG_ENABLE_NOTIFICATIONS,
+                        seq,
+                        RESP_CHAR_NOT_FOUND,
+                        &[],
+                    ));
+                    continue;
+                }
+                let char_uuid = Uuid::from_slice(&payload[0..16]).unwrap();
+                let enable = payload[16] != 0;
+                if gatt.char_map.contains_key(&char_uuid) {
+                    let mut subs = subscribed.write().await;
+                    if enable {
+                        subs.insert(char_uuid);
+                    } else {
+                        subs.remove(&char_uuid);
+                    }
+                    let _ = out_tx.send(build_packet(
+                        MSG_ENABLE_NOTIFICATIONS,
+                        seq,
+                        RESP_SUCCESS,
+                        char_uuid.as_bytes(),
+                    ));
+                } else {
+                    let _ = out_tx.send(build_packet(
+                        MSG_ENABLE_NOTIFICATIONS,
+                        seq,
+                        RESP_CHAR_NOT_FOUND,
+                        char_uuid.as_bytes(),
+                    ));
+                }
+            }
+            _ => {
+                let _ = out_tx.send(build_packet(msg_id, seq, RESP_UNKNOWN_MSG, &[]));
+            }
+        }
+    }
+
+    telemetry_task.abort();
+    writer_task.abort();
+}
+
+fn handle_ftms_write(
+    client_id: u64,
+    value: &[u8],
+    out_tx: &mpsc::UnboundedSender<Vec<u8>>,
+    event_tx: &mpsc::UnboundedSender<DirConEvent>,
+) {
+    let Some(cmd) = decode_ftms_control_point(value) else {
+        return;
+    };
+    let req_opcode = value[0];
+    let ok = match cmd {
+        FtmsCommand::RequestControl
+        | FtmsCommand::Reset
+        | FtmsCommand::StartOrResume
+        | FtmsCommand::StopOrPause => true,
+        FtmsCommand::SetTargetResistance(level) => {
+            let _ = event_tx.send(DirConEvent::FtmsBasicResistance { client_id, level });
+            true
+        }
+        FtmsCommand::SetIndoorBikeSimulation {
+            wind_mps,
+            grade_pct,
+            crr,
+            cw,
+        } => {
+            let _ = event_tx.send(DirConEvent::FtmsSimulation {
+                client_id,
+                wind_mps,
+                grade_pct,
+                crr,
+                cw,
+            });
+            true
+        }
+        FtmsCommand::Unsupported(_) => false,
+    };
+
+    let resp = encode_ftms_response(req_opcode, ok);
+    let _ = out_tx.send(build_notification(CHAR_FTMS_CONTROL_POINT, &resp));
+}
+
+fn handle_zwift_write(
+    client_id: u64,
+    value: &[u8],
+    out_tx: &mpsc::UnboundedSender<Vec<u8>>,
+    event_tx: &mpsc::UnboundedSender<DirConEvent>,
+) {
+    let Some(msg) = zwift_proto::decode_zwift_rx(value) else {
+        return;
+    };
+
+    match msg {
+        ZwiftRxMessage::Handshake => {
+            info!("Handshake Zwift Virtual Shifting (RideOn) concluído!");
+            let _ = out_tx.send(build_notification(CHAR_ZWIFT_SYNC_TX, zwift_proto::RIDE_ON));
+            let _ = event_tx.send(DirConEvent::ZwiftHandshakeCompleted { client_id });
+        }
+        ZwiftRxMessage::HubRequest { data_object_id } => {
+            let resp = zwift_proto::encode_hub_request_response(data_object_id);
+            let _ = out_tx.send(build_notification(CHAR_ZWIFT_SYNC_TX, &resp));
+        }
+        ZwiftRxMessage::Command(cmd) => {
+            if let Some(ref phys) = cmd.physical {
+                if let Some(ratio_x10000) = phys.gear_ratio_x10000 {
+                    let ack = zwift_proto::encode_gear_ratio_ack(ratio_x10000);
+                    let _ = out_tx.send(build_notification(CHAR_ZWIFT_SYNC_TX, &ack));
+                }
+            }
+            let _ = event_tx.send(DirConEvent::ZwiftCommand { client_id, cmd });
+        }
+        ZwiftRxMessage::Unknown(op) => {
+            debug!("Opcode Zwift desconhecido: 0x{:02x}", op);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn dircon_end_to_end_zwift_virtual_shifting_handshake() {
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+        let (tel_tx, _) = broadcast::channel(16);
+
+        let handle = start_dircon_server("KICKR CORE TEST".into(), ev_tx, tel_tx, false)
+            .await
+            .expect("server starts");
+
+        let mut client = TcpStream::connect(("127.0.0.1", handle.port))
+            .await
+            .expect("connects");
+
+        // 1. Discover Services
+        let req = build_packet(MSG_DISCOVER_SERVICES, 1, 0, &[]);
+        client.write_all(&req).await.unwrap();
+        let mut hdr = [0u8; 6];
+        client.read_exact(&mut hdr).await.unwrap();
+        assert_eq!(hdr[1], MSG_DISCOVER_SERVICES);
+        assert_eq!(hdr[3], RESP_SUCCESS);
+        let len = u16::from_be_bytes([hdr[4], hdr[5]]) as usize;
+        assert_eq!(len, 6 * 16);
+        let mut body = vec![0u8; len];
+        client.read_exact(&mut body).await.unwrap();
+        assert!(body.chunks_exact(16).any(|c| c == SVC_ZWIFT_CUSTOM.as_bytes()));
+        assert!(body.chunks_exact(16).any(|c| c == SVC_ZWIFT_FC82.as_bytes()));
+        assert!(body.chunks_exact(16).any(|c| c == SVC_HEART_RATE.as_bytes()));
+
+        // 2. Enable notifications on SYNC_TX
+        let mut enable_payload = Vec::new();
+        enable_payload.extend_from_slice(CHAR_ZWIFT_SYNC_TX.as_bytes());
+        enable_payload.push(1);
+        client
+            .write_all(&build_packet(MSG_ENABLE_NOTIFICATIONS, 2, 0, &enable_payload))
+            .await
+            .unwrap();
+        client.read_exact(&mut hdr).await.unwrap();
+        let len = u16::from_be_bytes([hdr[4], hdr[5]]) as usize;
+        let mut skip = vec![0u8; len];
+        client.read_exact(&mut skip).await.unwrap();
+
+        // 3. Send RideOn handshake on SYNC_RX
+        let mut hs_payload = Vec::new();
+        hs_payload.extend_from_slice(CHAR_ZWIFT_SYNC_RX.as_bytes());
+        hs_payload.extend_from_slice(b"RideOn");
+        client
+            .write_all(&build_packet(MSG_WRITE_CHARACTERISTIC, 3, 0, &hs_payload))
+            .await
+            .unwrap();
+
+        // Read Write ACK + RideOn notification
+        let mut saw_ride_on = false;
+        for _ in 0..2 {
+            client.read_exact(&mut hdr).await.unwrap();
+            let len = u16::from_be_bytes([hdr[4], hdr[5]]) as usize;
+            let mut b = vec![0u8; len];
+            client.read_exact(&mut b).await.unwrap();
+            if hdr[1] == MSG_UNSOLICITED_NOTIFICATION && &b[16..] == b"RideOn" {
+                saw_ride_on = true;
+            }
+        }
+        assert!(saw_ride_on);
+
+        // 4. Send GearRatio 2.22 (22200)
+        let mut gear_payload = Vec::new();
+        gear_payload.extend_from_slice(CHAR_ZWIFT_SYNC_RX.as_bytes());
+        gear_payload.extend_from_slice(&[0x04, 0x2a, 0x04, 0x10, 0xb8, 0xad, 0x01]);
+        client
+            .write_all(&build_packet(MSG_WRITE_CHARACTERISTIC, 4, 0, &gear_payload))
+            .await
+            .unwrap();
+
+        let mut saw_gear_ack = false;
+        for _ in 0..2 {
+            client.read_exact(&mut hdr).await.unwrap();
+            let len = u16::from_be_bytes([hdr[4], hdr[5]]) as usize;
+            let mut b = vec![0u8; len];
+            client.read_exact(&mut b).await.unwrap();
+            if hdr[1] == MSG_UNSOLICITED_NOTIFICATION
+                && &b[16..]
+                    == [0x3c, 0x08, 0x88, 0x04, 0x12, 0x06, 0x0a, 0x04, 0x40, 0xb8, 0xad, 0x01]
+            {
+                saw_gear_ack = true;
+            }
+        }
+        assert!(saw_gear_ack);
+
+        // Verify event reached bridge
+        let mut got_gear_event = false;
+        while let Ok(ev) = tokio::time::timeout(std::time::Duration::from_millis(200), ev_rx.recv()).await {
+            if let Some(DirConEvent::ZwiftCommand { cmd, .. }) = ev {
+                if cmd.physical.and_then(|p| p.gear_ratio_x10000) == Some(22200) {
+                    got_gear_event = true;
+                    break;
+                }
+            }
+        }
+        assert!(got_gear_event);
+    }
+}
