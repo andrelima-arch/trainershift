@@ -1,0 +1,89 @@
+/* ==========================================================================
+   ZwiftANT Interactive Browser Demo Ribbon (site/demo/)
+   ========================================================================== */
+
+.demo-ribbon {
+  padding: 10px 16px;
+  border-radius: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.demo-ribbon-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.demo-pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--accent-grad);
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  box-shadow: var(--accent-glow-sm);
+}
+
+.demo-hint-text {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.demo-ribbon-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.demo-course-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 14px;
+}
+
+.demo-course-btn {
+  border: none;
+  border-radius: 10px;
+  padding: 6px 10px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.73rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.demo-course-btn:hover {
+  color: var(--text-strong);
+}
+
+.demo-course-btn.active {
+  background: var(--accent-grad);
+  color: #ffffff;
+  box-shadow: var(--accent-glow-sm);
+}
+
+.demo-nav-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.demo-nav-link {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}

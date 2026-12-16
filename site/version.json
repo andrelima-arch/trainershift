@@ -1,0 +1,10 @@
+{
+  "version": "0.2.0",
+  "tag": "v0.2.0",
+  "published_at": "2026-12-16",
+  "release_url": "https://github.com/andrelima-arch/zwift-ant/releases/tag/v0.2.0",
+  "download_exe_url": "https://github.com/andrelima-arch/zwift-ant/releases/latest/download/zwift-ant.exe",
+  "download_zip_url": "https://github.com/andrelima-arch/zwift-ant/releases/download/v0.2.0/zwift-ant-v0.2.0-windows-x64.zip",
+  "checksums_url": "https://github.com/andrelima-arch/zwift-ant/releases/latest/download/SHA256SUMS.txt",
+  "notes_url": "https://github.com/andrelima-arch/zwift-ant/releases/latest"
+}

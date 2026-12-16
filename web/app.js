@@ -134,6 +134,18 @@ const I18N = {
     btnCancel: "Cancelar",
     gradeLimitsTooltip: (minG, maxG) =>
       `Limites do rolo: ${minG.toFixed(1)}% a +${maxG.toFixed(1)}% (ajuste em Configurações)`,
+    updateBadgeTitle: "Há uma nova versão do ZwiftANT disponível",
+    updateAvailable: (v) => `Atualização v${v}`,
+    hostedOfflineTitle: "Aguardando agente local ZwiftANT",
+    hostedOfflineDesc:
+      "Todo o processamento de ANT+ FE-C, Direct Connect e BLE roda 100% local no seu PC. Abra o zwift-ant.exe (ou zwift-ant.exe --headless) e esta página conectará automaticamente.",
+    hostedOnlineTitle: "Conectado ao agente local (100% local no seu PC)",
+    hostedPortTitle: "Porta do agente local (127.0.0.1)",
+    btnReconnect: "Reconectar",
+    hostedDownloadExe: "Baixar zwift-ant.exe",
+    hostedTryDemo: "Testar Demo Interativa",
+    hostedBackHome: "Voltar ao início",
+    badgeAgentOffline: "Agente local offline",
   },
   en: {
     pageTitle: "ZwiftANT — Virtual Shifting",
@@ -268,6 +280,18 @@ const I18N = {
     btnCancel: "Cancel",
     gradeLimitsTooltip: (minG, maxG) =>
       `Trainer limits: ${minG.toFixed(1)}% to +${maxG.toFixed(1)}% (adjust in Settings)`,
+    updateBadgeTitle: "A newer version of ZwiftANT is available",
+    updateAvailable: (v) => `Update v${v}`,
+    hostedOfflineTitle: "Waiting for local ZwiftANT agent",
+    hostedOfflineDesc:
+      "All ANT+ FE-C, Direct Connect, and BLE processing runs 100% locally on your PC. Start zwift-ant.exe (or zwift-ant.exe --headless) and this page will connect automatically.",
+    hostedOnlineTitle: "Connected to local agent (100% local on your PC)",
+    hostedPortTitle: "Local agent port (127.0.0.1)",
+    btnReconnect: "Reconnect",
+    hostedDownloadExe: "Download zwift-ant.exe",
+    hostedTryDemo: "Try Interactive Demo",
+    hostedBackHome: "Back to Home",
+    badgeAgentOffline: "Local agent offline",
   },
 };
 
@@ -335,6 +359,8 @@ function applyLang(lang) {
   if (latestState) {
     render(latestState);
   }
+  renderHostedBanner();
+  renderUpdateBadge();
   renderLogs();
 }
 
@@ -391,41 +417,258 @@ function setActiveTab(tab) {
 }
 
 // --------------------------------------------------------------------------
-// Comunicação API & WebSocket
+// Comunicação API, WebSocket, Modo Hospedado (/app/) & Checagem de Versão
 // --------------------------------------------------------------------------
 
-async function post(url, body = {}) {
+const DEFAULT_LOCAL_AGENT = "http://127.0.0.1:7878";
+const VERSION_CHECK_URL = "https://andrelima-arch.github.io/zwift-ant/version.json";
+const ALLOWED_RELEASE_URL_PREFIX = "https://github.com/andrelima-arch/zwift-ant/";
+
+function isLoopbackHost(hostname) {
+  return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]" || hostname === "::1";
+}
+
+function parseLoopbackAgent(raw) {
+  if (!raw) return null;
+  const trimmed = String(raw).trim();
+  if (/^\d{1,5}$/.test(trimmed)) {
+    const port = Number(trimmed);
+    if (port >= 1 && port <= 65535) {
+      return `http://127.0.0.1:${port}`;
+    }
+    return null;
+  }
   try {
-    const res = await fetch(url, {
+    const u = new URL(trimmed);
+    if (u.protocol !== "http:") return null;
+    if (!isLoopbackHost(u.hostname)) return null;
+    if (u.username || u.password || u.search || u.hash) return null;
+    if (u.pathname && u.pathname !== "/") return null;
+    const port = u.port ? Number(u.port) : 7878;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+    return `http://${u.hostname}:${port}`;
+  } catch (_) {
+    return null;
+  }
+}
+
+function getDemoBackend() {
+  return typeof window !== "undefined" && window.ZWIFTANT_DEMO_BACKEND ? window.ZWIFTANT_DEMO_BACKEND : null;
+}
+
+const urlAgentParam = new URLSearchParams(location.search).get("agent");
+const isHostedMode = !getDemoBackend() && (!isLoopbackHost(location.hostname) || Boolean(urlAgentParam));
+
+let agentBase = isHostedMode
+  ? parseLoopbackAgent(urlAgentParam) ||
+    parseLoopbackAgent(localStorage.getItem("zwiftant-agent")) ||
+    DEFAULT_LOCAL_AGENT
+  : "";
+
+let agentConnected = !isHostedMode;
+let activeSocket = null;
+let reconnectTimer = null;
+let reconnectDelayMs = 1500;
+let updateCheckStarted = false;
+let availableUpdate = null;
+
+function apiUrl(path) {
+  return isHostedMode ? `${agentBase}${path}` : path;
+}
+
+function buildWsUrl() {
+  if (isHostedMode) {
+    const parsed = new URL(agentBase);
+    const proto = parsed.protocol === "https:" ? "wss" : "ws";
+    return `${proto}://${parsed.host}/ws`;
+  }
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  return `${proto}://${location.host}/ws`;
+}
+
+function extractAgentPort(base) {
+  try {
+    const parsed = new URL(base || DEFAULT_LOCAL_AGENT);
+    return parsed.port || "7878";
+  } catch (_) {
+    return "7878";
+  }
+}
+
+function renderHostedBanner() {
+  const banner = el("hostedAgentBanner");
+  if (!banner) return;
+  if (!isHostedMode) {
+    banner.classList.add("hidden");
+    return;
+  }
+
+  banner.classList.remove("hidden");
+  banner.classList.toggle("is-connected", agentConnected);
+
+  const dot = el("hostedBannerDot");
+  const title = el("hostedBannerTitle");
+  const endpointTag = el("hostedAgentEndpointTag");
+  const portInput = el("hostedPortInput");
+
+  if (dot) dot.className = `status-dot ${agentConnected ? "ok" : "warn"}`;
+  if (title) title.textContent = agentConnected ? t("hostedOnlineTitle") : t("hostedOfflineTitle");
+  if (endpointTag) endpointTag.textContent = agentBase;
+  if (portInput && document.activeElement !== portInput) {
+    portInput.value = extractAgentPort(agentBase);
+  }
+
+  if (!agentConnected) {
+    const badge = el("globalBadge");
+    const badgeTxt = el("globalBadgeText");
+    if (badge && badgeTxt) {
+      badgeTxt.textContent = t("badgeAgentOffline");
+      badge.className = "status-pill status-warn";
+    }
+  }
+}
+
+function setAgentConnected(connected) {
+  if (!isHostedMode) return;
+  const changed = agentConnected !== connected;
+  agentConnected = connected;
+  renderHostedBanner();
+  if (changed && connected) {
+    fetchLogs();
+  }
+}
+
+function parseSemver(raw) {
+  const m = String(raw || "")
+    .trim()
+    .match(/^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/);
+  if (!m) return null;
+  return {
+    major: Number(m[1]),
+    minor: Number(m[2]),
+    patch: Number(m[3]),
+    pre: m[4] || "",
+  };
+}
+
+function isNewerSemver(remoteRaw, currentRaw) {
+  const remote = parseSemver(remoteRaw);
+  const current = parseSemver(currentRaw);
+  if (!remote || !current) return false;
+  if (remote.major !== current.major) return remote.major > current.major;
+  if (remote.minor !== current.minor) return remote.minor > current.minor;
+  if (remote.patch !== current.patch) return remote.patch > current.patch;
+  return Boolean(current.pre) && !remote.pre;
+}
+
+function renderUpdateBadge() {
+  const badge = el("updateBadge");
+  const txt = el("updateBadgeText");
+  if (!badge || !txt) return;
+  if (!availableUpdate) {
+    badge.classList.add("hidden");
+    return;
+  }
+  txt.textContent = t("updateAvailable", availableUpdate.version);
+  badge.href = availableUpdate.url;
+  badge.classList.remove("hidden");
+}
+
+async function maybeCheckForUpdates(currentVersion) {
+  if (getDemoBackend() || updateCheckStarted || !currentVersion) return;
+  updateCheckStarted = true;
+
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 3500) : null;
+
+  try {
+    const res = await fetch(VERSION_CHECK_URL, {
+      cache: "no-store",
+      signal: controller ? controller.signal : undefined,
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const remoteVer = String(data?.version || data?.tag || "").replace(/^v/i, "");
+    if (!isNewerSemver(remoteVer, currentVersion)) return;
+
+    const rawUrl = typeof data?.release_url === "string" ? data.release_url : "";
+    const safeUrl = rawUrl.startsWith(ALLOWED_RELEASE_URL_PREFIX)
+      ? rawUrl
+      : `${ALLOWED_RELEASE_URL_PREFIX}releases/latest`;
+
+    availableUpdate = { version: remoteVer, url: safeUrl };
+    renderUpdateBadge();
+  } catch (_) {
+    // Falha silenciosa offline ou por timeout — nunca bloqueia nem exibe erro
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function post(url, body = {}) {
+  const demo = getDemoBackend();
+  if (demo) {
+    const snap = demo.post(url, body);
+    if (snap) render(snap);
+    return snap;
+  }
+  try {
+    const res = await fetch(apiUrl(url), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
     if (res.ok) {
+      setAgentConnected(true);
       const snap = await res.json();
       render(snap);
       return snap;
     }
   } catch (err) {
-    console.error("Erro na requisição:", err);
+    if (!isHostedMode) {
+      console.error("Erro na requisição:", err);
+    } else {
+      setAgentConnected(false);
+    }
   }
   return null;
 }
 
 async function fetchState() {
+  const demo = getDemoBackend();
+  if (demo) {
+    const snap = demo.getState();
+    if (snap) render(snap);
+    return;
+  }
   try {
-    const res = await fetch("/api/state", { cache: "no-store" });
+    const res = await fetch(apiUrl("/api/state"), { cache: "no-store" });
     if (res.ok) {
+      setAgentConnected(true);
       render(await res.json());
     }
   } catch (err) {
-    console.error("Erro ao buscar estado inicial:", err);
+    if (!isHostedMode) {
+      console.error("Erro ao buscar estado inicial:", err);
+    } else {
+      setAgentConnected(false);
+    }
   }
 }
 
 async function fetchLogs() {
+  const demo = getDemoBackend();
+  if (demo) {
+    const lines = demo.getLogs();
+    if (Array.isArray(lines)) {
+      systemLogs = lines;
+      renderLogs();
+    }
+    return;
+  }
+  if (isHostedMode && !agentConnected) return;
   try {
-    const res = await fetch("/api/logs", { cache: "no-store" });
+    const res = await fetch(apiUrl("/api/logs"), { cache: "no-store" });
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data.lines) && data.lines.length > 0) {
@@ -439,18 +682,76 @@ async function fetchLogs() {
 }
 
 function connectWebSocket() {
-  const proto = location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(`${proto}://${location.host}/ws`);
+  const demo = getDemoBackend();
+  if (demo) {
+    demo.subscribe((snap) => render(snap));
+    return;
+  }
+
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+
+  if (activeSocket) {
+    const prev = activeSocket;
+    activeSocket = null;
+    prev.onopen = null;
+    prev.onmessage = null;
+    prev.onclose = null;
+    prev.onerror = null;
+    try {
+      prev.close();
+    } catch (_) {}
+  }
+
+  let ws;
+  try {
+    ws = new WebSocket(buildWsUrl());
+  } catch (_) {
+    setAgentConnected(false);
+    scheduleReconnect();
+    return;
+  }
+
+  activeSocket = ws;
+
+  ws.onopen = () => {
+    reconnectDelayMs = 1500;
+    setAgentConnected(true);
+  };
+
   ws.onmessage = (ev) => {
     try {
+      setAgentConnected(true);
       render(JSON.parse(ev.data));
     } catch (err) {
       console.error("Erro ao processar WebSocket:", err);
     }
   };
+
   ws.onclose = () => {
-    setTimeout(connectWebSocket, 1000);
+    if (activeSocket !== ws) return;
+    activeSocket = null;
+    setAgentConnected(false);
+    scheduleReconnect();
   };
+
+  ws.onerror = () => {
+    // onclose fará o agendamento de reconexão
+  };
+}
+
+function scheduleReconnect() {
+  if (reconnectTimer) return;
+  const delay = isHostedMode ? reconnectDelayMs : 1000;
+  if (isHostedMode) {
+    reconnectDelayMs = Math.min(5000, Math.round(reconnectDelayMs * 1.5));
+  }
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connectWebSocket();
+  }, delay);
 }
 
 // --------------------------------------------------------------------------
@@ -541,6 +842,9 @@ function renderPowerWave(history) {
 
 function render(state) {
   latestState = state;
+  if (state?.app_version) {
+    maybeCheckForUpdates(state.app_version);
+  }
   const { config, devices, telemetry, recording, logs } = state;
 
   // Badge global no topo
@@ -1278,7 +1582,26 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
+// Formulário de reconexão / porta no modo hospedado (/app/)
+const hostedPortForm = el("hostedPortForm");
+if (hostedPortForm) {
+  hostedPortForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!isHostedMode) return;
+    const rawPort = el("hostedPortInput")?.value || "7878";
+    const parsed = parseLoopbackAgent(rawPort);
+    if (!parsed) return;
+    agentBase = parsed;
+    localStorage.setItem("zwiftant-agent", agentBase);
+    reconnectDelayMs = 1500;
+    renderHostedBanner();
+    fetchState();
+    connectWebSocket();
+  });
+}
+
 // Inicialização
+renderHostedBanner();
 updateSliderVisual(1.0);
 renderPowerWave([]);
 fetchState();

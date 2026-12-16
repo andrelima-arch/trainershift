@@ -74,6 +74,7 @@ pub struct SettingsUpdate {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct UiStateSnapshot {
+    pub app_version: String,
     pub config: AppConfig,
     pub devices: DeviceSnapshot,
     pub telemetry: TelemetrySnapshot,
@@ -548,6 +549,7 @@ impl InternalState {
 
     fn snapshot(&self) -> UiStateSnapshot {
         UiStateSnapshot {
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
             config: self.config.clone(),
             devices: DeviceSnapshot {
                 ant_stick_detected: self.ant_stick_detected,

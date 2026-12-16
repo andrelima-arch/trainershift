@@ -7,3 +7,9 @@
 
 # Configuração local do usuário (use zwift-ant.example.json como modelo)
 /zwift-ant.json
+
+# Instruções locais para agentes de IA (nunca versionar no repositório público)
+/AGENTS.md
+
+# Saída local temporária do build do GitHub Pages
+/_site/
