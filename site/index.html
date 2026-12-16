@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ZwiftANT — Native Virtual Shifting for ANT+ FE-C Smart Trainers</title>
+  <meta
+    name="description"
+    content="Open-source Rust bridge for Windows that connects any ANT+ FE-C smart trainer to Zwift over Direct Connect with 24-gear Virtual Shifting. 100% local processing."
+  />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="page-shell">
+    <!-- NAVBAR -->
+    <header class="site-nav">
+      <a class="brand-cluster" href="./">
+        <div class="brand-emblem" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 6h14L5 18h14" />
+          </svg>
+        </div>
+        <div class="brand-copy">
+          <span class="brand-name">ZwiftANT</span>
+          <span class="brand-sub" data-i18n="brandSubtitle">ANT+ FE-C · Virtual Shifting</span>
+        </div>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#how-it-works" data-i18n="navHow">How It Works</a>
+        <a href="#setup" data-i18n="navSetup">3-Step Setup</a>
+        <a href="#try" data-i18n="navDemo">Demo &amp; Web App</a>
+        <a href="#download" data-i18n="navDownload">Download</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="nav-pill-btn" href="./app/" data-i18n="navOpenCockpit">Open Cockpit</a>
+        <a
+          class="icon-tile"
+          href="https://github.com/andrelima-arch/zwift-ant"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="GitHub Repository"
+          aria-label="GitHub Repository"
+        >
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55 0-.27-.01-1.16-.02-2.1-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.59.23 2.76.11 3.05.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14 0 1.54-.01 2.79-.01 3.17 0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
+          </svg>
+        </a>
+        <button id="btnLang" class="icon-tile lang-tile" type="button" title="Switch language (EN / PT)" data-i18n-title="langBtnTitle" aria-label="Language">EN</button>
+        <button id="btnTheme" class="icon-tile" type="button" title="Toggle light / dark theme" data-i18n-title="themeBtnTitle" aria-label="Toggle theme">
+          <svg id="iconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+          <svg id="iconSun" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="5" />
+            <line x1="12" y1="1" x2="12" y2="3" />
+            <line x1="12" y1="21" x2="12" y2="23" />
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+            <line x1="1" y1="12" x2="3" y2="12" />
+            <line x1="21" y1="12" x2="23" y2="12" />
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- HERO -->
+    <main>
+      <section class="hero">
+        <div class="hero-copy">
+          <div class="hero-badges">
+            <span class="badge-pill badge-accent">
+              <span class="pulse-dot"></span>
+              <span id="heroVersionBadge">v0.2.0 · Windows 10/11</span>
+            </span>
+            <span class="badge-pill" data-i18n="badgeLocalPrivacy">100% Local · Zero Telemetry · GPLv3</span>
+          </div>
+
+          <h1 data-i18n="heroTitle">Native Zwift Virtual Shifting for any ANT+ FE-C Smart Trainer</h1>
+          <p class="hero-lead" data-i18n="heroLead">
+            Single portable Rust executable that bridges your ANT+ FE-C smart trainer (and optional ANT+ HRM) to Zwift over local Direct Connect — unlocking all 24 virtual gears with Zwift Play, Zwift Click, or keyboard shortcuts.
+          </p>
+
+          <div class="hero-ctas">
+            <a
+              id="btnHeroDownload"
+              class="btn-primary"
+              href="https://github.com/andrelima-arch/zwift-ant/releases/latest/download/zwift-ant.exe"
+              rel="noopener noreferrer"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span id="btnHeroDownloadText" data-i18n="ctaDownload">Download zwift-ant.exe</span>
+            </a>
+
+            <a class="btn-secondary" href="./demo/">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="5 3 19 12 5 21 5 3" />
+              </svg>
+              <span data-i18n="ctaTryDemo">Try Interactive Demo</span>
+            </a>
+
+            <a class="btn-ghost" href="./app/" data-i18n="ctaOpenApp">Connect to Local Agent (/app/)</a>
+          </div>
+
+          <p class="hero-footnote" data-i18n="heroFootnote">
+            All ANT+ FE-C, Direct Connect, and BLE processing runs 100% locally on your PC. Nothing is sent to external servers.
+          </p>
+        </div>
+
+        <div class="neu-card hero-showcase">
+          <div class="showcase-bar">
+            <span class="showcase-title" data-i18n="showcaseCaption">ZwiftANT Cockpit · Live Preview</span>
+            <span class="soft-chip" data-i18n="showcaseChip">24 Virtual Gears · 0.25×–4.00×</span>
+          </div>
+          <div class="media-frame neu-inset">
+            <img
+              id="imgCockpit"
+              src="./images/cockpit-en-light.png"
+              alt="ZwiftANT Virtual Shifting Cockpit"
+              loading="eager"
+            />
+          </div>
+        </div>
+      </section>
+
+      <!-- HOW IT WORKS & ARCHITECTURE -->
+      <section id="how-it-works" class="section">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="eyebrowArch">100% Local Bridge Architecture</span>
+          <h2 data-i18n="titleArch">How ZwiftANT Works</h2>
+          <p class="section-sub" data-i18n="subArch">
+            Runs alongside Zwift on the same Windows PC. Reads your ANT+ FE-C trainer over USB and exposes a native Direct Connect virtual-shifting trainer on localhost.
+          </p>
+        </div>
+
+        <div class="neu-card diagram-card">
+          <div class="media-frame neu-inset">
+            <img
+              id="imgArchitecture"
+              src="./images/architecture-en-light.svg"
+              alt="ZwiftANT Architecture Diagram — ANT+ FE-C to Zwift Direct Connect"
+              loading="lazy"
+            />
+          </div>
+        </div>
+
+        <div class="feature-grid">
+          <article class="neu-card feature-card">
+            <div class="feature-icon">ANT+</div>
+            <h3 data-i18n="feat1Title">Universal ANT+ FE-C + HRM</h3>
+            <p data-i18n="feat1Desc">
+              Works with any standard ANT+ FE-C smart trainer (Device Type 17) via ANT+ USB Stick 2 / USB-m, plus optional ANT+ heart rate monitor on Channel 1.
+            </p>
+          </article>
+
+          <article class="neu-card feature-card">
+            <div class="feature-icon">Wi-Fi</div>
+            <h3 data-i18n="feat2Title">Native Direct Connect (mDNS)</h3>
+            <p data-i18n="feat2Desc">
+              Advertises a Direct Connect trainer locally via Bonjour / mDNS with FTMS, Cycling Power, Heart Rate, and Zwift Virtual Shifting services.
+            </p>
+          </article>
+
+          <article class="neu-card feature-card">
+            <div class="feature-icon">24×</div>
+            <h3 data-i18n="feat3Title">Real Virtual Shifting Physics</h3>
+            <p data-i18n="feat3Desc">
+              Power-equivalent grade translation across all 24 gears with continuous 0% crossing, aerodynamic drag, rider/bike weight sync, and soft trainer grade limits.
+            </p>
+          </article>
+
+          <article class="neu-card feature-card">
+            <div class="feature-icon">1.00×</div>
+            <h3 data-i18n="feat4Title">Single Gear Ratio Factor</h3>
+            <p data-i18n="feat4Desc">
+              Leave your chain in one quiet, straight physical gear and tune a single global multiplier (0.25× to 4.00×) so gear 11 feels neutral on flat roads.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <!-- 3-STEP TUTORIAL -->
+      <section id="setup" class="section">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="eyebrowTutorial">Quick Start Guide</span>
+          <h2 data-i18n="titleTutorial">Up and Riding in 3 Steps</h2>
+          <p class="section-sub" data-i18n="subTutorial">
+            Portable single binary — no installer, no account, and no cloud services required.
+          </p>
+        </div>
+
+        <div class="steps-stack">
+          <article class="neu-card step-card">
+            <div class="step-copy">
+              <span class="step-num">01</span>
+              <h3 data-i18n="step1Title">Download, Plug In &amp; Launch ZwiftANT</h3>
+              <p data-i18n="step1Desc">
+                Place zwift-ant.exe in its own folder (it stores zwift-ant.json and logs/ locally), plug in your ANT+ USB dongle, run the app, and spin the pedals to wake your trainer until ANT+ USB and Smart Trainer FE-C turn green.
+              </p>
+            </div>
+            <div class="media-frame neu-inset step-media">
+              <img
+                id="imgStep1"
+                src="./images/tutorial-step1-en-light.png"
+                alt="Step 1 — Verify ANT+ USB, Smart Trainer FE-C and Direct Connect status"
+                loading="lazy"
+              />
+            </div>
+          </article>
+
+          <article class="neu-card step-card">
+            <div class="step-copy">
+              <span class="step-num">02</span>
+              <h3 data-i18n="step2Title">Pair the Network Trainer in Zwift</h3>
+              <p data-i18n="step2Desc">
+                In Zwift's Paired Devices screen, select KICKR CORE 0001 with the Wi-Fi / Network icon for Power, Cadence, and Controllable (and optional Heart Rate). Pair Zwift Play / Click directly inside Zwift Controls to keep steering, braking, menus, and the in-game gear HUD.
+              </p>
+            </div>
+            <div class="media-frame neu-inset step-media">
+              <img
+                id="imgStep2"
+                src="./images/tutorial-step2-en.svg"
+                alt="Step 2 — Pair KICKR CORE 0001 via Wi-Fi / Network and Zwift Play in Controls"
+                loading="lazy"
+              />
+            </div>
+          </article>
+
+          <article class="neu-card step-card">
+            <div class="step-copy">
+              <span class="step-num">03</span>
+              <h3 data-i18n="step3Title">Shift Virtually &amp; Calibrate Gear Ratio Factor</h3>
+              <p data-i18n="step3Desc">
+                Once paired, the top status turns green (Virtual Shifting Active). Shift gears 1–24 with Zwift Play / Click or keyboard arrows, tune your Gear Ratio Factor (0.25×–4.00×), and monitor live resistance as Zwift Grade + Gear Offset = Trainer Target.
+              </p>
+            </div>
+            <div class="media-frame neu-inset step-media">
+              <img
+                id="imgStep3"
+                src="./images/tutorial-step3-en-light.png"
+                alt="Step 3 — Shift 24 virtual gears, calibrate Gear Ratio Factor and monitor live resistance"
+                loading="lazy"
+              />
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- INTERACTIVE DEMO & WEB COCKPIT -->
+      <section id="try" class="section">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="eyebrowTry">Try Right Now</span>
+          <h2 data-i18n="titleTry">Browser Demo &amp; Hosted Web Cockpit</h2>
+          <p class="section-sub" data-i18n="subTry">
+            Explore the exact cockpit interface directly in your browser — either with the built-in physics simulator or connected locally to your running zwift-ant.exe.
+          </p>
+        </div>
+
+        <div class="split-grid">
+          <article class="neu-card mode-card">
+            <div class="mode-card-head">
+              <span class="soft-chip" data-i18n="demoChip">No Install · 100% Browser JS</span>
+              <h3 data-i18n="demoCardTitle">Interactive Cockpit Demo</h3>
+            </div>
+            <p data-i18n="demoCardDesc">
+              Test all 24 virtual gears, Gear Ratio Factor presets and slider, live SVG power curve, road gradients (Flat, Rolling, Climb, Descent), weight settings, and Light/Dark + EN/PT themes using the exact ZwiftANT physics engine running in pure JavaScript.
+            </p>
+            <div class="mode-card-actions">
+              <a class="btn-primary" href="./demo/" data-i18n="demoCardBtn">Launch Interactive Demo</a>
+            </div>
+          </article>
+
+          <article class="neu-card mode-card">
+            <div class="mode-card-head">
+              <span class="soft-chip" data-i18n="appChip">Local Agent · 127.0.0.1:7878</span>
+              <h3 data-i18n="appCardTitle">Web Cockpit Connected Locally</h3>
+            </div>
+            <p data-i18n="appCardDesc">
+              Already running zwift-ant.exe (or zwift-ant.exe --headless) on your PC? Open the hosted cockpit at /app/ to control gears, calibration, and live telemetry over local loopback HTTP + WebSocket — with zero data leaving your computer.
+            </p>
+            <div class="mode-card-actions">
+              <a class="btn-secondary" href="./app/" data-i18n="appCardBtn">Open Web Cockpit (/app/)</a>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- DOWNLOAD, REQUIREMENTS & SMARTSCREEN -->
+      <section id="download" class="section">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="eyebrowDownload">Latest Release</span>
+          <h2 data-i18n="titleDownload">Download ZwiftANT for Windows</h2>
+          <p class="section-sub" data-i18n="subDownload">
+            Free and open-source under GPLv3. Direct binaries built automatically via GitHub Actions from public source code.
+          </p>
+        </div>
+
+        <div class="download-layout">
+          <div class="neu-card download-card">
+            <div class="download-meta-row">
+              <div>
+                <span class="eyebrow" data-i18n="lblReleaseTag">Current Version</span>
+                <div class="version-heading">
+                  <strong id="dlVersionValue">v0.2.0</strong>
+                  <span id="dlPublishedDate" class="soft-chip">Windows x64</span>
+                </div>
+              </div>
+              <a
+                id="linkReleaseNotes"
+                class="soft-link"
+                href="https://github.com/andrelima-arch/zwift-ant/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-i18n="linkReleaseNotes"
+              >
+                Release notes ↗
+              </a>
+            </div>
+
+            <div class="download-actions">
+              <a
+                id="btnDlExe"
+                class="btn-primary"
+                href="https://github.com/andrelima-arch/zwift-ant/releases/latest/download/zwift-ant.exe"
+                rel="noopener noreferrer"
+              >
+                <span data-i18n="btnDownloadExe">Download zwift-ant.exe</span>
+              </a>
+              <a
+                id="btnDlZip"
+                class="btn-secondary"
+                href="https://github.com/andrelima-arch/zwift-ant/releases/download/v0.2.0/zwift-ant-v0.2.0-windows-x64.zip"
+                rel="noopener noreferrer"
+              >
+                <span data-i18n="btnDownloadZip">Portable .zip</span>
+              </a>
+              <a
+                id="btnDlChecksums"
+                class="btn-ghost"
+                href="https://github.com/andrelima-arch/zwift-ant/releases/latest/download/SHA256SUMS.txt"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                SHA256SUMS.txt
+              </a>
+            </div>
+
+            <!-- SMARTSCREEN CALLOUT -->
+            <div class="smartscreen-box neu-inset">
+              <div class="smartscreen-head">
+                <strong data-i18n="smartScreenTitle">Windows SmartScreen Notice</strong>
+                <span class="soft-chip" data-i18n="smartScreenTag">Unsigned Open-Source Binary</span>
+              </div>
+              <p data-i18n="smartScreenBody">
+                Because ZwiftANT is an independent open-source binary without a commercial code-signing certificate, Windows Defender SmartScreen may show "Unknown publisher" on first launch. Click More info → Run anyway, verify the SHA-256 hash against SHA256SUMS.txt, or compile directly from source with cargo build --release.
+              </p>
+              <div class="cmd-row">
+                <code id="hashCmd">Get-FileHash .\zwift-ant.exe -Algorithm SHA256</code>
+                <button id="btnCopyHashCmd" class="mini-copy-btn" type="button" data-i18n="btnCopy">Copy</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="neu-card req-card">
+            <span class="eyebrow" data-i18n="eyebrowReqs">System Requirements &amp; Scope</span>
+            <h3 data-i18n="titleReqs">What You Need</h3>
+            <ul class="req-list">
+              <li data-i18n="reqOs">Windows 10 or Windows 11 (64-bit) — native WebView2 desktop window, TUI, and headless web modes.</li>
+              <li data-i18n="reqDongle">ANT+ USB dongle (USB Stick 2 / USB-m, 0x0FCF:0x1008 or 0x1009) with libusb0 or WinUSB (Zadig) driver.</li>
+              <li data-i18n="reqTrainer">Any ANT+ FE-C smart trainer (Device Type 17), plus optional ANT+ Heart Rate Monitor.</li>
+              <li data-i18n="reqBonjour">Bonjour (already installed by Zwift on Windows; built-in mdns-sd acts as fallback).</li>
+            </ul>
+
+            <div class="scope-note neu-inset">
+              <strong data-i18n="scopeTitle">Scope Notes</strong>
+              <p data-i18n="scopeBody">
+                Built for Simulation + Virtual Shifting. ERG mode (structured workout target watts) and Bluetooth-only trainers (without ANT+ FE-C) are not supported.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- FOOTER -->
+    <footer class="site-footer">
+      <div class="footer-links">
+        <a href="https://github.com/andrelima-arch/zwift-ant" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/andrelima-arch/zwift-ant/releases" target="_blank" rel="noopener noreferrer" data-i18n="footerReleases">Releases</a>
+        <a href="https://github.com/andrelima-arch/zwift-ant/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" data-i18n="footerLicense">GPLv3 License</a>
+        <a href="./demo/" data-i18n="footerDemo">Interactive Demo</a>
+        <a href="./app/" data-i18n="footerApp">Web Cockpit</a>
+      </div>
+      <p class="footer-disclaimer" data-i18n="footerDisclaimer">
+        ZwiftANT is an independent open-source community project and is not affiliated with, endorsed by, or associated with Zwift, Wahoo Fitness, Garmin, or ANT+. All trademarks belong to their respective owners.
+      </p>
+    </footer>
+  </div>
+
+  <script src="./site.js"></script>
+</body>
+</html>
