@@ -15,6 +15,7 @@ pub mod dircon;
 pub mod ftms;
 #[cfg(target_os = "windows")]
 pub mod libusb0_win;
+pub mod openbikecontrol;
 pub mod physics;
 pub mod session_log;
 pub mod single_instance;
