@@ -1,0 +1,92 @@
+# AGENTS.md — Padrões de Engenharia, PR, Release e Deploy do ZwiftANT
+
+Este arquivo define os padrões obrigatórios do repositório. Todo agente de IA e contribuidor deve segui-lo integralmente em cada tarefa.
+
+---
+
+## 1. Git, `main` atualizado e ciclo completo de PR
+
+1. **Sempre começar a partir de `origin/main` atualizado:**
+   - Antes de criar branch ou alterar arquivos, executar `git fetch origin --prune --tags` e confirmar que a base está em dia com `origin/main` (fazer rebase/merge com `origin/main` se estiver atrás).
+   - Nunca trabalhar nem compilar artefatos locais sobre uma `main` defasada.
+2. **Sempre usar Pull Request e ir até o fim (nunca deixar PR aberto):**
+   - Toda alteração deve ser feita em uma branch dedicada (nunca commit direto em `main`).
+   - Validar tudo localmente antes do push (ver seção 3).
+   - Abrir o PR contra `main`, acompanhar todos os checks de CI até ficarem verdes e **realizar o merge** assim que os checks passarem (salvo se o usuário pedir explicitamente para pausar em revisão ou houver bloqueio real).
+   - Após o merge, **sempre atualizar a `main` local** (`git pull --ff-only origin main` no checkout principal) para evitar arquivos ou binários locais desatualizados.
+   - Nunca abandonar um PR aberto sem concluir o merge e a sincronização da `main`.
+
+---
+
+## 2. Fluxo padronizado de Release e Deploy
+
+Os scripts em `scripts/` são a **única fonte de verdade** tanto para builds locais quanto para o GitHub Actions:
+
+- **Preparar nova versão (`vX.Y.Z`):**
+  ```powershell
+  .\scripts\prepare-release.ps1 -Version X.Y.Z
+  ```
+  Atualiza atomicamente `Cargo.toml`, `Cargo.lock`, `site/version.json` e os fallbacks de versão em `site/site.js` / `site/index.html`, além de validar o build do GitHub Pages.
+
+- **Build local padronizado de release (`dist/`):**
+  ```powershell
+  .\scripts\build-release.ps1
+  ```
+  Executa `cargo test` + `cargo build --release` (LTO + strip) e gera a saída padronizada em `dist/` (mesma estrutura publicada no GitHub Releases):
+  - `dist/zwift-ant.exe`
+  - `dist/portable/` (`zwift-ant.exe`, `zwift-ant.example.json`, `LICENSE`)
+  - `dist/zwift-ant-vX.Y.Z-windows-x64.zip`
+  - `dist/SHA256SUMS.txt`
+
+- **Sequência completa de Deploy (GitHub Pages + GitHub Release + artefato local):**
+  1. Rodar `.\scripts\prepare-release.ps1 -Version X.Y.Z` na branch do PR.
+  2. Validar tudo localmente (`cargo test`, `cargo clippy --all-targets -- -D warnings`, `node scripts/build-pages.mjs`, `node --check`).
+  3. Commitar, abrir PR, aguardar CI verde e **fazer merge na `main`**.
+     - O merge em `main` dispara automaticamente o deploy do **GitHub Pages** (`.github/workflows/pages.yml`).
+  4. Atualizar a `main` local (`git pull --ff-only origin main`).
+  5. Criar e enviar a tag anotada `vX.Y.Z` apontando para o commit já mergeado em `main`:
+     ```powershell
+     git tag -a vX.Y.Z -m "ZwiftANT vX.Y.Z"
+     git push origin vX.Y.Z
+     ```
+     - A tag `v*` dispara automaticamente o **GitHub Release** (`.github/workflows/release.yml`), que usa `.\scripts\build-release.ps1 -Version "${{ github.ref_name }}" -CheckTagMatch`.
+  6. Recompilar o release local no checkout atualizado de `main` (`.\scripts\build-release.ps1`) para que `dist\` local reflita exatamente a versão publicada.
+
+---
+
+## 3. Verificações obrigatórias antes de abrir/atualizar PR
+
+Sempre executar e garantir 0 erros e 0 avisos:
+
+```powershell
+cargo test
+cargo clippy --all-targets -- -D warnings
+node --check web/app.js
+node scripts/build-pages.mjs
+node --check _site/site.js
+node --check _site/app/app.js
+node --check _site/demo/app.js
+node --check _site/demo/demo-sim.js
+```
+
+Sempre incluir testes automatizados cobrindo edge cases para qualquer bug corrigido ou novo comportamento.
+
+---
+
+## 4. Invariantes técnicos do ZwiftANT (não regredir)
+
+- **Escopo:** apenas Simulação + Marcha Virtual (24 marchas) para rolos ANT+ FE-C; modo ERG e rolos somente Bluetooth estão fora de escopo.
+- **Potência ANT+ FE-C (Page `0x19`) — anti-*sticky watts*:**
+  - Usar `Accumulated Power` (`Δaccum / Δevents`) quando válido em perda de pacotes ou zero instantâneo com energia acumulada (com proteção de wraparound `u16`/`u8` e teto plausível).
+  - Nunca introduzir *sticky watts*: se `cadence_rpm == 0`, zerar potência imediatamente; filtro de glitch isolado de `0 W` só pode atuar com `cadence_rpm > 0`, por no máximo 1 pacote / `600 ms`, com cooldown de `3 s` para não inflar oscilações reais.
+  - Diferenciar comandos urgentes (`urgent_rev` em `FecTxScheduler`: troca de marcha, inclinação Zwift, fator, peso, limites) de micro-oscilações puras de cadência para evitar flood de `Page 0x33` em 4 Hz.
+- **Monitor Cardíaco ANT+ HRM → DirCon BLE (`0x2A37`):**
+  - `encode_heart_rate_measurement` deve sinalizar *Sensor Contact Status*: `[0x06, bpm]` para `bpm > 0` e `[0x04, 0x00]` para `bpm == 0`.
+  - `dircon.rs` deve notificar imediatamente `[0x04, 0x00]` ao desconectar/zerar o HRM (e manter 1 Hz enquanto inscrito), pois o socket TCP DirCon permanece aberto pelo rolo.
+- **Log automático por abertura:**
+  - `Bridge::start` deve iniciar automaticamente 1 arquivo `.jsonl` único por abertura em `logs/` (com `flush` imediato em eventos e `raw_power` + `hrm_connected` nas amostras), finalizando com `session_end` ao encerrar.
+- **Interface Web hospedada no GitHub Pages (`/app/`):**
+  - O navegador não acessa ANT+ USB nem servidor DirCon TCP/mDNS diretamente — `/app/` comunica-se com o agente local `127.0.0.1:7878`.
+  - Manter CORS estrito (`https://andrelima-arch.github.io` + loopback), `Access-Control-Allow-Private-Network: true` e `Vary: Origin, Access-Control-Request-Private-Network` em `src/web.rs`, além de fallback HTTP e diagnóstico de CORS/offline em `web/app.js`.
+- **Privacidade / higiene do repositório:**
+  - Nunca commitar `/target/`, `/dist/`, `/_site/`, `/logs/`, `*.jsonl`, `/zwift-ant.json` ou caminhos pessoais/segredos.

@@ -18,8 +18,6 @@ const STYLES_CSS: &str = include_str!("../web/styles.css");
 const APP_JS: &str = include_str!("../web/app.js");
 
 const GITHUB_PAGES_ORIGIN: &str = "https://andrelima-arch.github.io";
-const HEADER_AC_REQUEST_PNA: HeaderName =
-    HeaderName::from_static("access-control-request-private-network");
 const HEADER_AC_ALLOW_PNA: HeaderName =
     HeaderName::from_static("access-control-allow-private-network");
 
@@ -102,18 +100,15 @@ async fn cors_middleware(req: Request, next: Next) -> Response {
         .filter(|o| is_allowed_origin(o))
         .and_then(|o| HeaderValue::from_str(o).ok());
 
-    let wants_pna = req
-        .headers()
-        .get(&HEADER_AC_REQUEST_PNA)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.eq_ignore_ascii_case("true"));
-
     if req.method() == Method::OPTIONS {
         if let Some(orig_hdr) = allowed_origin {
             let mut resp = StatusCode::NO_CONTENT.into_response();
             let h = resp.headers_mut();
             h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, orig_hdr);
-            h.insert(header::VARY, HeaderValue::from_static("Origin"));
+            h.insert(
+                header::VARY,
+                HeaderValue::from_static("Origin, Access-Control-Request-Private-Network"),
+            );
             h.insert(
                 header::ACCESS_CONTROL_ALLOW_METHODS,
                 HeaderValue::from_static("GET, POST, OPTIONS"),
@@ -123,16 +118,16 @@ async fn cors_middleware(req: Request, next: Next) -> Response {
                 HeaderValue::from_static("Content-Type"),
             );
             h.insert(header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("600"));
-            if wants_pna {
-                h.insert(HEADER_AC_ALLOW_PNA, HeaderValue::from_static("true"));
-            }
+            h.insert(HEADER_AC_ALLOW_PNA, HeaderValue::from_static("true"));
             return resp;
         }
 
         if origin.is_some() {
             let mut resp = StatusCode::FORBIDDEN.into_response();
-            resp.headers_mut()
-                .insert(header::VARY, HeaderValue::from_static("Origin"));
+            resp.headers_mut().insert(
+                header::VARY,
+                HeaderValue::from_static("Origin, Access-Control-Request-Private-Network"),
+            );
             return resp;
         }
 
@@ -143,7 +138,10 @@ async fn cors_middleware(req: Request, next: Next) -> Response {
     if let Some(orig_hdr) = allowed_origin {
         let h = resp.headers_mut();
         h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, orig_hdr);
-        h.insert(header::VARY, HeaderValue::from_static("Origin"));
+        h.insert(
+            header::VARY,
+            HeaderValue::from_static("Origin, Access-Control-Request-Private-Network"),
+        );
         h.insert(HEADER_AC_ALLOW_PNA, HeaderValue::from_static("true"));
     }
     resp
@@ -479,7 +477,7 @@ mod tests {
         assert!(lower.contains("access-control-allow-origin: https://andrelima-arch.github.io"));
         assert!(lower.contains("access-control-allow-private-network: true"));
         assert!(lower.contains("access-control-allow-methods: get, post, options"));
-        assert!(lower.contains("vary: origin"));
+        assert!(lower.contains("vary: origin, access-control-request-private-network"));
 
         let blocked_req = format!(
             "OPTIONS /api/state HTTP/1.1\r\nHost: {addr}\r\nOrigin: https://evil.example\r\nAccess-Control-Request-Method: POST\r\nConnection: close\r\n\r\n"
