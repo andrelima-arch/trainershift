@@ -1909,3 +1909,108 @@ kbd {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+   SELETOR DE PLATAFORMA (ZWIFT | MYWHOOSH) & CARD OPENBIKECONTROL
+   ========================================================================== */
+
+.platform-switcher {
+  padding: 4px;
+  border-radius: 16px;
+  gap: 4px;
+}
+
+.platform-pill {
+  padding: 7px 14px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  border-radius: 12px;
+}
+
+.card-mywhoosh.is-wide {
+  grid-column: 1 / -1;
+}
+
+.mw-status-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 16px;
+}
+
+.mw-status-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mw-lbl {
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-soft);
+}
+
+.mw-status-item strong {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mw-pad-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mw-pad-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.mw-btn-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 10px;
+  border-radius: 11px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--surface-flat);
+  box-shadow: var(--neu-inset-soft);
+  transition: all 0.14s ease;
+}
+
+.mw-btn-chip.active {
+  background: var(--accent-grad);
+  color: #ffffff;
+  box-shadow: var(--accent-glow-sm);
+  transform: translateY(-1px);
+}
+
+.mw-controls-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: auto;
+}
+
+.mw-dircon-switch {
+  padding-bottom: 4px;
+}
+
+@media (max-width: 720px) {
+  .mw-status-bar {
+    grid-template-columns: 1fr;
+  }
+}

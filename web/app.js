@@ -4,6 +4,37 @@ const I18N = {
   pt: {
     pageTitle: "ZwiftANT — Marcha Virtual",
     brandSubtitle: "ANT+ FE-C · Marcha Virtual",
+    brandSubtitleMywhoosh: "ANT+ FE-C · MyWhoosh (OpenBikeControl)",
+    platformSwitchTitle: "Trocar motor de plataforma (Zwift ou MyWhoosh)",
+    eyebrowMywhoosh: "OpenBikeControl · mDNS/TCP",
+    titleMywhoosh: "MyWhoosh & Zwift Play",
+    mwLblService: "Serviço",
+    mwLblLastAction: "Último comando",
+    mwLblBattery: "Bateria",
+    mwLblLiveMonitor: "Entradas ao vivo do Zwift Play",
+    mwLblShiftMode: "Marcha Virtual",
+    mwModeMyshift: "MyShift (MyWhoosh)",
+    mwModeLocal: "Marcha Local (24v)",
+    mwLblDirconFtms: "Ponte Rolo ANT+",
+    mwDirconSwitchTitle:
+      "Expõe o rolo ANT+ FE-C ao MyWhoosh via Direct Connect FTMS (sem serviço FC82 da Zwift)",
+    mwBadgeConnected: (app) => (app ? `Conectado · ${app}` : "OpenBikeControl Conectado"),
+    mwBadgeWaiting: "Aguardando MyWhoosh...",
+    mwGlobalReady: "MyWhoosh + Zwift Play Prontos",
+    mwGlobalObcOk: "MyWhoosh Conectado · Pareie Zwift Play",
+    mwGlobalBleOk: "Zwift Play OK · Aguardando MyWhoosh",
+    mwGlobalWaiting: "Modo MyWhoosh · Aguardando conexões",
+    lblMywhooshGrade: "Pista MyWhoosh",
+    offsetMyshift: "MyShift",
+    devMywhoosh: "MyWhoosh (OpenBikeControl)",
+    devBleMywhoosh: "Zwift Play / Click (BLE)",
+    rowBleTitleMywhoosh:
+      "Conecte seu Zwift Play aqui via BLE para enviar marchas, direção, freio e menus ao MyWhoosh pelo OpenBikeControl.",
+    bleHintMywhoosh: "Conecte o Zwift Play via BLE para controlar o MyWhoosh",
+    mywhooshObcConnected: (app, name, ftms) =>
+      `${app || "MyWhoosh"} conectado (${name})${ftms ? " · Rolo FTMS ativo" : ""}`,
+    mywhooshObcWaiting: (name, port, ftms) =>
+      `Anunciando "${name}" (porta ${port || "..."}) · abra OpenBikeControl no MyWhoosh${ftms ? " · Rolo FTMS ativo" : ""}`,
     tabCockpitTitle: "Cockpit (Tecla 1)",
     tabLogsTitle: "Logs em tempo real (Tecla 2)",
     initializing: "Inicializando...",
@@ -140,6 +171,37 @@ const I18N = {
   en: {
     pageTitle: "ZwiftANT — Virtual Shifting",
     brandSubtitle: "ANT+ FE-C · Virtual Shifting",
+    brandSubtitleMywhoosh: "ANT+ FE-C · MyWhoosh (OpenBikeControl)",
+    platformSwitchTitle: "Switch active platform engine (Zwift or MyWhoosh)",
+    eyebrowMywhoosh: "OpenBikeControl · mDNS/TCP",
+    titleMywhoosh: "MyWhoosh & Zwift Play",
+    mwLblService: "Service",
+    mwLblLastAction: "Last input",
+    mwLblBattery: "Battery",
+    mwLblLiveMonitor: "Zwift Play Live Inputs",
+    mwLblShiftMode: "Virtual Shifting",
+    mwModeMyshift: "MyShift (MyWhoosh)",
+    mwModeLocal: "Local Gears (24v)",
+    mwLblDirconFtms: "ANT+ Trainer Bridge",
+    mwDirconSwitchTitle:
+      "Expose ANT+ FE-C trainer to MyWhoosh via FTMS Direct Connect (without Zwift FC82)",
+    mwBadgeConnected: (app) => (app ? `Connected · ${app}` : "OpenBikeControl Connected"),
+    mwBadgeWaiting: "Waiting for MyWhoosh...",
+    mwGlobalReady: "MyWhoosh + Zwift Play Ready",
+    mwGlobalObcOk: "MyWhoosh Connected · Pair Zwift Play",
+    mwGlobalBleOk: "Zwift Play OK · Waiting for MyWhoosh",
+    mwGlobalWaiting: "MyWhoosh Mode · Waiting for connections",
+    lblMywhooshGrade: "MyWhoosh Grade",
+    offsetMyshift: "MyShift",
+    devMywhoosh: "MyWhoosh (OpenBikeControl)",
+    devBleMywhoosh: "Zwift Play / Click (BLE)",
+    rowBleTitleMywhoosh:
+      "Connect your Zwift Play here via BLE to send shifting, steering, braking, and menu navigation to MyWhoosh over OpenBikeControl.",
+    bleHintMywhoosh: "Connect Zwift Play via BLE to control MyWhoosh",
+    mywhooshObcConnected: (app, name, ftms) =>
+      `${app || "MyWhoosh"} connected (${name})${ftms ? " · FTMS trainer bridge active" : ""}`,
+    mywhooshObcWaiting: (name, port, ftms) =>
+      `Advertising "${name}" (port ${port || "..."}) · open OpenBikeControl in MyWhoosh${ftms ? " · FTMS trainer bridge active" : ""}`,
     tabCockpitTitle: "Cockpit (Key 1)",
     tabLogsTitle: "Live logs (Key 2)",
     initializing: "Starting...",
@@ -701,11 +763,108 @@ function render(state) {
     maybeCheckForUpdates(state.app_version);
   }
   const { config, devices, telemetry, recording, logs } = state;
+  const mywhoosh = state.mywhoosh || {};
+  const isMywhoosh = config.platform_mode === "mywhoosh";
+  const isMyshift = isMywhoosh && (config.mywhoosh_shift_mode || "myshift") === "myshift";
+
+  // Seletor de plataforma & subtítulo
+  document.querySelectorAll("#platformSwitchGroup .platform-pill").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.platform === (isMywhoosh ? "mywhoosh" : "zwift"));
+  });
+  const brandSub = el("brandSubtitle");
+  if (brandSub) {
+    brandSub.textContent = isMywhoosh ? t("brandSubtitleMywhoosh") : t("brandSubtitle");
+  }
+
+  // Visibilidade dos cards (Zwift: intocado; MyWhoosh + MyShift: substitui cardGear; MyWhoosh + LocalGears: ambos)
+  const cardMywhoosh = el("cardMywhoosh");
+  const cardGear = el("cardGear");
+  if (cardMywhoosh) {
+    cardMywhoosh.classList.toggle("hidden", !isMywhoosh);
+    cardMywhoosh.classList.toggle("is-wide", isMywhoosh && !isMyshift);
+  }
+  if (cardGear) {
+    cardGear.classList.toggle("hidden", isMyshift);
+  }
+
+  // Conteúdo do card MyWhoosh / OpenBikeControl
+  if (isMywhoosh) {
+    const obcBadge = el("mwObcBadge");
+    if (obcBadge) {
+      obcBadge.textContent = mywhoosh.obc_connected
+        ? t("mwBadgeConnected", mywhoosh.obc_app_name)
+        : t("mwBadgeWaiting");
+    }
+    const svcInfo = el("mwServiceInfo");
+    if (svcInfo) {
+      const obcName = mywhoosh.obc_advertised_name || config.mywhoosh_obc_name || "ZwiftANT Play";
+      svcInfo.textContent = mywhoosh.obc_port ? `${obcName} :${mywhoosh.obc_port}` : obcName;
+    }
+    const lastAction = el("mwLastAction");
+    if (lastAction) {
+      lastAction.textContent = mywhoosh.obc_last_action || "--";
+    }
+    const batEl = el("mwBattery");
+    if (batEl) {
+      batEl.textContent =
+        typeof mywhoosh.controller_battery_pct === "number"
+          ? `${mywhoosh.controller_battery_pct}%`
+          : "--";
+    }
+
+    const ctrl = mywhoosh.controller_state || {};
+    const setChip = (id, active) => {
+      const node = el(id);
+      if (node) node.classList.toggle("active", Boolean(active));
+    };
+    setChip("mwBtnShiftDown", ctrl.shift_up_left || ctrl.shift_down_left);
+    setChip("mwBtnShiftUp", ctrl.shift_up_right || ctrl.shift_down_right);
+    setChip("mwBtnSteerLeft", Number(ctrl.analog_left || 0) >= 25);
+    setChip("mwBtnSteerRight", Number(ctrl.analog_right || 0) >= 25);
+    setChip(
+      "mwBtnBrake",
+      Number(ctrl.analog_left || 0) <= -25 || Number(ctrl.analog_right || 0) <= -25
+    );
+    setChip("mwBtnDpadUp", ctrl.dpad_up);
+    setChip("mwBtnDpadDown", ctrl.dpad_down);
+    setChip("mwBtnDpadLeft", ctrl.dpad_left);
+    setChip("mwBtnDpadRight", ctrl.dpad_right);
+    setChip("mwBtnA", ctrl.button_a);
+    setChip("mwBtnB", ctrl.button_b);
+    setChip("mwBtnY", ctrl.button_y);
+    setChip("mwBtnZ", ctrl.button_z);
+
+    document.querySelectorAll("#mywhooshShiftGroup .seg-pill").forEach((btn) => {
+      btn.classList.toggle(
+        "active",
+        btn.dataset.shiftMode === (config.mywhoosh_shift_mode || "myshift")
+      );
+    });
+    const chkMwDircon = el("chkMywhooshDircon");
+    if (chkMwDircon) {
+      chkMwDircon.checked = config.mywhoosh_dircon_enabled !== false;
+    }
+  }
 
   // Badge global no topo
   const badge = el("globalBadge");
   const badgeTxt = el("globalBadgeText");
-  if (devices.zwift_connected && devices.zwift_virtual_shifting_active && devices.trainer_connected) {
+  if (isMywhoosh) {
+    const bleOk = devices.ble_controller_state === "connected";
+    if (mywhoosh.obc_connected && bleOk) {
+      badgeTxt.textContent = t("mwGlobalReady");
+      badge.className = "status-pill status-ok";
+    } else if (mywhoosh.obc_connected) {
+      badgeTxt.textContent = t("mwGlobalObcOk");
+      badge.className = "status-pill status-warn";
+    } else if (bleOk) {
+      badgeTxt.textContent = t("mwGlobalBleOk");
+      badge.className = "status-pill status-warn";
+    } else {
+      badgeTxt.textContent = t("mwGlobalWaiting");
+      badge.className = "status-pill status-muted";
+    }
+  } else if (devices.zwift_connected && devices.zwift_virtual_shifting_active && devices.trainer_connected) {
     badgeTxt.textContent = t("badgeVsActive");
     badge.className = "status-pill status-ok";
   } else if (devices.zwift_connected && devices.trainer_connected) {
@@ -843,10 +1002,19 @@ function render(state) {
   el("valSpeed").textContent = telemetry.speed_kmh.toFixed(1);
   renderPowerWave(telemetry.power_history);
 
+  const lblGrade = el("lblGradeSource");
+  if (lblGrade) {
+    lblGrade.textContent = isMywhoosh ? t("lblMywhooshGrade") : t("lblZwiftGrade");
+  }
   el("valZwiftGrade").textContent = formatSigned(telemetry.zwift_grade_pct, 1);
   const offset = Number(telemetry.gear_grade_offset_pct || 0);
-  const offsetTag =
-    offset < -0.05 ? t("offsetRelief") : offset > 0.05 ? t("offsetLoad") : t("offsetNeutral");
+  const offsetTag = isMyshift
+    ? t("offsetMyshift")
+    : offset < -0.05
+      ? t("offsetRelief")
+      : offset > 0.05
+        ? t("offsetLoad")
+        : t("offsetNeutral");
   el("valGearOffset").textContent = `${formatSigned(offset, 1)} (${offsetTag})`;
 
   if (config.control_mode === "basic_resistance") {
@@ -915,20 +1083,54 @@ function render(state) {
     if (hrmBtn) hrmBtn.textContent = t("hrmDisable");
   }
 
-  if (devices.zwift_connected) {
-    setDot("dotZwift", "ok");
-    el("txtZwift").textContent = devices.zwift_virtual_shifting_active
-      ? t("zwiftConnectedVs", devices.zwift_advertised_name)
-      : t("zwiftConnected", devices.zwift_advertised_name);
+  const devNetName = el("devNetworkName");
+  if (isMywhoosh) {
+    if (devNetName) devNetName.textContent = t("devMywhoosh");
+    const obcName = mywhoosh.obc_advertised_name || config.mywhoosh_obc_name || "ZwiftANT Play";
+    const ftmsActive = Boolean(mywhoosh.dircon_ftms_active);
+    if (mywhoosh.obc_connected) {
+      setDot("dotZwift", "ok");
+      el("txtZwift").textContent = t(
+        "mywhooshObcConnected",
+        mywhoosh.obc_app_name,
+        obcName,
+        ftmsActive
+      );
+    } else {
+      setDot("dotZwift", "warn");
+      el("txtZwift").textContent = t(
+        "mywhooshObcWaiting",
+        obcName,
+        mywhoosh.obc_port,
+        ftmsActive
+      );
+    }
   } else {
-    setDot("dotZwift", "warn");
-    el("txtZwift").textContent = t("zwiftPair", devices.zwift_advertised_name);
+    if (devNetName) devNetName.textContent = t("devZwift");
+    if (devices.zwift_connected) {
+      setDot("dotZwift", "ok");
+      el("txtZwift").textContent = devices.zwift_virtual_shifting_active
+        ? t("zwiftConnectedVs", devices.zwift_advertised_name)
+        : t("zwiftConnected", devices.zwift_advertised_name);
+    } else {
+      setDot("dotZwift", "warn");
+      el("txtZwift").textContent = t("zwiftPair", devices.zwift_advertised_name);
+    }
+  }
+
+  const devBleName = el("devBleName");
+  const rowBle = el("rowBle");
+  if (devBleName) {
+    devBleName.textContent = isMywhoosh ? t("devBleMywhoosh") : t("devBle");
+  }
+  if (rowBle) {
+    rowBle.title = isMywhoosh ? t("rowBleTitleMywhoosh") : t("rowBleTitle");
   }
 
   const bleBtn = el("btnBleToggle");
   const txtBle = el("txtBle");
   const bleState = devices.ble_controller_state || "idle";
-  if (bleState !== "idle" || !devices.zwift_connected) {
+  if (bleState !== "idle" || isMywhoosh || !devices.zwift_connected) {
     disarmBleConfirm();
   }
 
@@ -938,7 +1140,7 @@ function render(state) {
 
   if (bleState === "connected") {
     const devName = devices.ble_controller_name || "Zwift Controller";
-    if (devices.zwift_connected) {
+    if (!isMywhoosh && devices.zwift_connected) {
       setDot("dotBle", "warn");
       txtBle.textContent = t("bleBlocksZwift", devName);
       txtBle.classList.add("text-warn");
@@ -965,7 +1167,8 @@ function render(state) {
     bleBtn.classList.add("btn-warn");
   } else {
     setDot("dotBle", devices.ble_controller_error ? "err" : "");
-    txtBle.textContent = devices.ble_controller_error || t("bleHint");
+    txtBle.textContent =
+      devices.ble_controller_error || (isMywhoosh ? t("bleHintMywhoosh") : t("bleHint"));
     bleBtn.textContent = t("bleConnect");
   }
   txtBle.title = txtBle.textContent;
@@ -1035,6 +1238,31 @@ initLang();
 
 el("tabCockpit").addEventListener("click", () => setActiveTab("cockpit"));
 el("tabLogs").addEventListener("click", () => setActiveTab("logs"));
+
+// Seletor de plataforma (Zwift | MyWhoosh)
+document.querySelectorAll("#platformSwitchGroup .platform-pill").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const mode = btn.dataset.platform;
+    if (!mode || latestState?.config?.platform_mode === mode) return;
+    post("/api/platform", { mode });
+  });
+});
+
+// Controles do motor MyWhoosh
+document.querySelectorAll("#mywhooshShiftGroup .seg-pill").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const shiftMode = btn.dataset.shiftMode;
+    if (!shiftMode || latestState?.config?.mywhoosh_shift_mode === shiftMode) return;
+    post("/api/mywhoosh/settings", { shift_mode: shiftMode });
+  });
+});
+
+const chkMwDirconEl = el("chkMywhooshDircon");
+if (chkMwDirconEl) {
+  chkMwDirconEl.addEventListener("change", (e) => {
+    post("/api/mywhoosh/settings", { dircon_enabled: e.target.checked });
+  });
+}
 
 el("btnLang").addEventListener("click", () => {
   applyLang(currentLang === "pt" ? "en" : "pt");
@@ -1354,7 +1582,8 @@ el("btnBleToggle").addEventListener("click", () => {
     post("/api/ble/disconnect");
     return;
   }
-  if (latestState?.devices?.zwift_connected && !bleConfirmArmed) {
+  const isMywhoosh = latestState?.config?.platform_mode === "mywhoosh";
+  if (!isMywhoosh && latestState?.devices?.zwift_connected && !bleConfirmArmed) {
     bleConfirmArmed = true;
     bleConfirmTimer = setTimeout(() => {
       disarmBleConfirm();
