@@ -201,11 +201,11 @@ const I18N = {
 let currentLang = "en";
 let currentTheme = "light";
 let releaseMeta = {
-  tag: "v0.2.0",
-  version: "0.2.0",
+  tag: "v0.2.1",
+  version: "0.2.1",
   publishedAt: "",
   exeUrl: FALLBACK_EXE_URL,
-  zipUrl: `${REPO_URL}/releases/download/v0.2.0/zwift-ant-v0.2.0-windows-x64.zip`,
+  zipUrl: `${REPO_URL}/releases/download/v0.2.1/zwift-ant-v0.2.1-windows-x64.zip`,
   checksumsUrl: FALLBACK_CHECKSUMS_URL,
   releaseUrl: `${REPO_URL}/releases/latest`,
 };

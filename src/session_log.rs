@@ -43,8 +43,10 @@ pub struct SampleRecord {
     pub kind: &'static str,
     pub t_sec: f64,
     pub power: u16,
+    pub raw_power: u16,
     pub cadence: u8,
     pub heart_rate_bpm: u8,
+    pub hrm_connected: bool,
     pub speed_kmh: f64,
     pub virtual_gear: u8,
     pub zwift_ratio: f64,
@@ -235,7 +237,7 @@ impl SessionRecorder {
                 msg,
             };
             if let Ok(line) = serde_json::to_string(&rec)
-                && let Err(Some(err)) = sess.write_record(&line, false) {
+                && let Err(Some(err)) = sess.write_record(&line, true) {
                     self.unreported_error = Some(err);
                 }
         }
@@ -406,12 +408,43 @@ mod tests {
     fn samples_count_only_successful_writes() {
         let dir = temp_dir("count");
         let mut rec = SessionRecorder::default();
-        start(&mut rec, &dir);
+        let path = start(&mut rec, &dir);
         rec.record_event("ok");
         assert_eq!(rec.snapshot().samples, 0);
+        // Eventos dão flush imediato para não se perderem em encerramento abrupto.
+        let flushed = fs::read_to_string(&path).unwrap();
+        assert!(flushed.contains("\"ok\""));
+
+        rec.record_sample(SampleRecord {
+            kind: "sample",
+            t_sec: 1.0,
+            power: 333,
+            raw_power: 0,
+            cadence: 80,
+            heart_rate_bpm: 148,
+            hrm_connected: true,
+            speed_kmh: 32.0,
+            virtual_gear: 14,
+            zwift_ratio: 2.82,
+            gear_factor: 1.0,
+            effective_ratio: 2.82,
+            zwift_grade_pct: 1.0,
+            gear_offset_pct: 1.5,
+            trainer_grade_pct: 2.5,
+            trainer_basic_pct: 48.0,
+            control_mode: ControlMode::SimulationGrade,
+            trainer_connected: true,
+            zwift_connected: true,
+            zwift_vs_active: true,
+        });
+        assert_eq!(rec.snapshot().samples, 1);
+
         rec.stop();
         assert!(!rec.is_active());
         assert_eq!(rec.stop(), None);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"raw_power\":0"));
+        assert!(text.contains("\"hrm_connected\":true"));
         fs::remove_dir_all(&dir).ok();
     }
 }

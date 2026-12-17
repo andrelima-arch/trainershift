@@ -129,9 +129,12 @@ pub fn encode_indoor_bike_data(speed_kmh: f64, cadence_rpm: f64, power_watts: i1
 }
 
 /// Heart Rate Measurement (0x2A37):
-/// Flags = 0x00 (UINT8 BPM, formato universal aceito por Zwift, MyWhoosh, ROUVY, etc.)
+/// Flags: UINT8 BPM (bit 0 = 0) + Sensor Contact Status (bits 1..2):
+/// - `bpm > 0`: `0x06` (contato suportado e detectado)
+/// - `bpm == 0`: `0x04` (contato suportado e NÃO detectado — limpa o último BPM no Zwift)
 pub fn encode_heart_rate_measurement(bpm: u8) -> [u8; 2] {
-    [0x00, bpm]
+    let flags = if bpm > 0 { 0x06 } else { 0x04 };
+    [flags, bpm]
 }
 
 /// Cycling Power Measurement (0x2A63):
@@ -249,7 +252,8 @@ mod tests {
 
     #[test]
     fn heart_rate_and_resistance_encoding() {
-        assert_eq!(encode_heart_rate_measurement(148), [0x00, 148]);
+        assert_eq!(encode_heart_rate_measurement(148), [0x06, 148]);
+        assert_eq!(encode_heart_rate_measurement(0), [0x04, 0]);
         assert_eq!(
             decode_ftms_control_point(&[0x04, 200]),
             Some(FtmsCommand::SetTargetResistance(20.0))

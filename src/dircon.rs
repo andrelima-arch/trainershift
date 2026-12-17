@@ -524,7 +524,7 @@ async fn handle_client(
     let _telemetry_task = AbortOnDrop(tokio::spawn(async move {
         let mut unknown1_counter: u32 = 0;
         let mut hr_tick_div: u8 = 0;
-        let mut last_sent_hr: u8 = 0;
+        let mut last_sent_hr: Option<u8> = None;
         loop {
             match telemetry_rx.recv().await {
                 Ok(frame) => {
@@ -557,10 +557,9 @@ async fn handle_client(
                     }
                     if subs.contains(&CHAR_HR_MEASUREMENT) {
                         hr_tick_div = hr_tick_div.wrapping_add(1);
-                        if frame.heart_rate_bpm > 0
-                            && (hr_tick_div.is_multiple_of(4) || frame.heart_rate_bpm != last_sent_hr)
+                        if hr_tick_div.is_multiple_of(4) || last_sent_hr != Some(frame.heart_rate_bpm)
                         {
-                            last_sent_hr = frame.heart_rate_bpm;
+                            last_sent_hr = Some(frame.heart_rate_bpm);
                             let data = encode_heart_rate_measurement(frame.heart_rate_bpm);
                             if notify_tx
                                 .send(build_notification(CHAR_HR_MEASUREMENT, &data))
@@ -568,8 +567,6 @@ async fn handle_client(
                             {
                                 break;
                             }
-                        } else if frame.heart_rate_bpm == 0 {
-                            last_sent_hr = 0;
                         }
                     }
                     if subs.contains(&CHAR_ZWIFT_ASYNC) {
@@ -1358,5 +1355,42 @@ mod edge_case_tests {
         let frame = TelemetryFrame { power_watts: 40_000, ..Default::default() };
         let value = first_notification(&mut c, CHAR_INDOOR_BIKE_DATA, frame).await;
         assert_eq!(i16::from_le_bytes([value[6], value[7]]), i16::MAX);
+    }
+
+    #[tokio::test]
+    async fn hr_disconnect_sends_zero_bpm_no_contact_notification() {
+        let mut c = connect().await;
+        let active = TelemetryFrame { heart_rate_bpm: 150, ..Default::default() };
+        let v1 = first_notification(&mut c, CHAR_HR_MEASUREMENT, active).await;
+        assert_eq!(v1, vec![0x06, 150]);
+
+        // Monitor cardíaco desligado: heart_rate_bpm cai para 0 e deve notificar contato perdido.
+        let mut saw_zero = false;
+        for _ in 0..10 {
+            let _ = c.telemetry.send(TelemetryFrame { heart_rate_bpm: 0, ..Default::default() });
+            let mut hdr = [0u8; 6];
+            if let Ok(Ok(_)) =
+                tokio::time::timeout(Duration::from_millis(100), c.stream.read_exact(&mut hdr)).await
+            {
+                let len = u16::from_be_bytes([hdr[4], hdr[5]]) as usize;
+                let mut body = vec![0u8; len];
+                c.stream.read_exact(&mut body).await.unwrap();
+                if hdr[1] == MSG_UNSOLICITED_NOTIFICATION
+                    && &body[..16] == CHAR_HR_MEASUREMENT.as_bytes()
+                    && body[16..] == [0x04, 0x00]
+                {
+                    saw_zero = true;
+                    break;
+                }
+            }
+        }
+        assert!(saw_zero, "Zwift deveria receber [0x04, 0x00] ao desligar o HRM");
+    }
+
+    #[tokio::test]
+    async fn hr_subscribed_while_disconnected_sends_no_contact() {
+        let mut c = connect().await;
+        let v = first_notification(&mut c, CHAR_HR_MEASUREMENT, TelemetryFrame::default()).await;
+        assert_eq!(v, vec![0x04, 0x00]);
     }
 }

@@ -138,14 +138,20 @@ const I18N = {
     updateAvailable: (v) => `Atualização v${v}`,
     hostedOfflineTitle: "Aguardando agente local ZwiftANT",
     hostedOfflineDesc:
-      "Todo o processamento de ANT+ FE-C, Direct Connect e BLE roda 100% local no seu PC. Abra o zwift-ant.exe (ou zwift-ant.exe --headless) e esta página conectará automaticamente.",
+      "O navegador não acessa dongle ANT+ USB, rolo nem cinta cardíaca diretamente. Abra o zwift-ant.exe no PC (versão atual com suporte CORS/PNA), permita acesso à rede local se o navegador pedir, ou abra direto em 127.0.0.1:7878.",
+    hostedCorsBlockedTitle: "Agente local conectado em modo somente leitura (CORS/PNA bloqueado)",
+    hostedCorsBlockedDesc:
+      "O WebSocket conectou, mas os comandos HTTP para 127.0.0.1 foram bloqueados (comum se estiver rodando a v0.2.0 antiga sem CORS/PNA ou se o bloqueador do navegador barrar localhost). Atualize o zwift-ant.exe ou abra direto em 127.0.0.1.",
+    hostedHttpFallbackTitle: "Conectado ao agente local via HTTP (WebSocket bloqueado pelo navegador)",
     hostedOnlineTitle: "Conectado ao agente local (100% local no seu PC)",
     hostedPortTitle: "Porta do agente local (127.0.0.1)",
     btnReconnect: "Reconectar",
+    hostedOpenLocal: "Abrir cockpit direto (127.0.0.1)",
     hostedDownloadExe: "Baixar zwift-ant.exe",
     hostedTryDemo: "Testar Demo Interativa",
     hostedBackHome: "Voltar ao início",
     badgeAgentOffline: "Agente local offline",
+    hostedNeedsAgentDevice: "Requer zwift-ant.exe rodando no PC",
   },
   en: {
     pageTitle: "ZwiftANT — Virtual Shifting",
@@ -284,14 +290,20 @@ const I18N = {
     updateAvailable: (v) => `Update v${v}`,
     hostedOfflineTitle: "Waiting for local ZwiftANT agent",
     hostedOfflineDesc:
-      "All ANT+ FE-C, Direct Connect, and BLE processing runs 100% locally on your PC. Start zwift-ant.exe (or zwift-ant.exe --headless) and this page will connect automatically.",
+      "Browsers cannot access ANT+ USB dongles, trainers, or HRM sensors directly. Run the latest zwift-ant.exe on your PC (with CORS/PNA support), allow Local Network Access if prompted, or open 127.0.0.1:7878 directly.",
+    hostedCorsBlockedTitle: "Local agent connected in read-only mode (HTTP/CORS blocked)",
+    hostedCorsBlockedDesc:
+      "WebSocket connected, but HTTP commands to 127.0.0.1 were blocked (typically an older v0.2.0 binary without CORS/PNA or browser shields blocking localhost). Update zwift-ant.exe or open 127.0.0.1 directly.",
+    hostedHttpFallbackTitle: "Connected to local agent via HTTP (WebSocket blocked by browser)",
     hostedOnlineTitle: "Connected to local agent (100% local on your PC)",
     hostedPortTitle: "Local agent port (127.0.0.1)",
     btnReconnect: "Reconnect",
+    hostedOpenLocal: "Open Local Cockpit (127.0.0.1)",
     hostedDownloadExe: "Download zwift-ant.exe",
     hostedTryDemo: "Try Interactive Demo",
     hostedBackHome: "Back to Home",
     badgeAgentOffline: "Local agent offline",
+    hostedNeedsAgentDevice: "Requires local zwift-ant.exe running on PC",
   },
 };
 
@@ -466,8 +478,12 @@ let agentBase = isHostedMode
   : "";
 
 let agentConnected = !isHostedMode;
+let wsConnected = false;
+let httpApiState = isHostedMode ? "unknown" : "ok"; // "unknown" | "ok" | "blocked"
 let activeSocket = null;
 let reconnectTimer = null;
+let hostedPollTimer = null;
+let hostedPollDelay = 0;
 let reconnectDelayMs = 1500;
 let updateCheckStarted = false;
 let availableUpdate = null;
@@ -503,17 +519,37 @@ function renderHostedBanner() {
     return;
   }
 
+  const corsBlocked = wsConnected && httpApiState === "blocked";
+  const fullyOnline = httpApiState === "ok";
+  const httpFallback = !wsConnected && httpApiState === "ok";
+
   banner.classList.remove("hidden");
-  banner.classList.toggle("is-connected", agentConnected);
+  banner.classList.toggle("is-connected", fullyOnline);
 
   const dot = el("hostedBannerDot");
   const title = el("hostedBannerTitle");
+  const desc = el("hostedBannerDesc");
   const endpointTag = el("hostedAgentEndpointTag");
   const portInput = el("hostedPortInput");
+  const openLocalBtn = el("btnHostedOpenLocal");
 
-  if (dot) dot.className = `status-dot ${agentConnected ? "ok" : "warn"}`;
-  if (title) title.textContent = agentConnected ? t("hostedOnlineTitle") : t("hostedOfflineTitle");
+  if (dot) dot.className = `status-dot ${fullyOnline ? "ok" : "warn"}`;
+  if (title) {
+    if (corsBlocked) {
+      title.textContent = t("hostedCorsBlockedTitle");
+    } else if (httpFallback) {
+      title.textContent = t("hostedHttpFallbackTitle");
+    } else if (fullyOnline) {
+      title.textContent = t("hostedOnlineTitle");
+    } else {
+      title.textContent = t("hostedOfflineTitle");
+    }
+  }
+  if (desc) {
+    desc.textContent = corsBlocked ? t("hostedCorsBlockedDesc") : t("hostedOfflineDesc");
+  }
   if (endpointTag) endpointTag.textContent = agentBase;
+  if (openLocalBtn) openLocalBtn.href = agentBase;
   if (portInput && document.activeElement !== portInput) {
     portInput.value = extractAgentPort(agentBase);
   }
@@ -525,17 +561,52 @@ function renderHostedBanner() {
       badgeTxt.textContent = t("badgeAgentOffline");
       badge.className = "status-pill status-warn";
     }
+    if (!latestState) {
+      const msg = t("hostedNeedsAgentDevice");
+      ["txtAntStick", "txtTrainer", "txtHrm", "txtZwift"].forEach((id) => {
+        const node = el(id);
+        if (node) node.textContent = msg;
+      });
+    }
   }
 }
 
-function setAgentConnected(connected) {
+function updateHostedConnectionState() {
   if (!isHostedMode) return;
-  const changed = agentConnected !== connected;
-  agentConnected = connected;
+  const wasConnected = agentConnected;
+  agentConnected = wsConnected || httpApiState === "ok";
   renderHostedBanner();
-  if (changed && connected) {
+  if (!wasConnected && httpApiState === "ok") {
     fetchLogs();
   }
+  scheduleHostedPoll();
+}
+
+function scheduleHostedPoll() {
+  if (!isHostedMode || getDemoBackend()) return;
+  // Quando o WebSocket está aberto e o HTTP OK, não precisa fazer polling periódico.
+  if (wsConnected && httpApiState === "ok") {
+    if (hostedPollTimer) {
+      clearTimeout(hostedPollTimer);
+      hostedPollTimer = null;
+      hostedPollDelay = 0;
+    }
+    return;
+  }
+
+  // Se HTTP funciona mas WS foi bloqueado pelo navegador, usa polling rápido (500 ms).
+  // Se ambos estão offline/bloqueados (ou HTTP bloqueado por CORS), tenta HTTP a cada 2.5 s.
+  const delay = !wsConnected && httpApiState === "ok" ? 500 : 2500;
+  if (hostedPollTimer && hostedPollDelay === delay) return;
+  if (hostedPollTimer) {
+    clearTimeout(hostedPollTimer);
+  }
+  hostedPollDelay = delay;
+  hostedPollTimer = setTimeout(() => {
+    hostedPollTimer = null;
+    hostedPollDelay = 0;
+    fetchState();
+  }, delay);
 }
 
 function parseSemver(raw) {
@@ -619,7 +690,8 @@ async function post(url, body = {}) {
       body: JSON.stringify(body),
     });
     if (res.ok) {
-      setAgentConnected(true);
+      httpApiState = "ok";
+      updateHostedConnectionState();
       const snap = await res.json();
       render(snap);
       return snap;
@@ -628,7 +700,8 @@ async function post(url, body = {}) {
     if (!isHostedMode) {
       console.error("Erro na requisição:", err);
     } else {
-      setAgentConnected(false);
+      httpApiState = wsConnected ? "blocked" : "unknown";
+      updateHostedConnectionState();
     }
   }
   return null;
@@ -644,14 +717,21 @@ async function fetchState() {
   try {
     const res = await fetch(apiUrl("/api/state"), { cache: "no-store" });
     if (res.ok) {
-      setAgentConnected(true);
+      const wasHttpOk = httpApiState === "ok";
+      httpApiState = "ok";
+      updateHostedConnectionState();
+      if (isHostedMode && !wasHttpOk) {
+        fetchLogs();
+      }
       render(await res.json());
+      return;
     }
   } catch (err) {
     if (!isHostedMode) {
       console.error("Erro ao buscar estado inicial:", err);
     } else {
-      setAgentConnected(false);
+      httpApiState = wsConnected ? "blocked" : "unknown";
+      updateHostedConnectionState();
     }
   }
 }
@@ -666,7 +746,7 @@ async function fetchLogs() {
     }
     return;
   }
-  if (isHostedMode && !agentConnected) return;
+  if (isHostedMode && httpApiState !== "ok") return;
   try {
     const res = await fetch(apiUrl("/api/logs"), { cache: "no-store" });
     if (res.ok) {
@@ -709,7 +789,8 @@ function connectWebSocket() {
   try {
     ws = new WebSocket(buildWsUrl());
   } catch (_) {
-    setAgentConnected(false);
+    wsConnected = false;
+    updateHostedConnectionState();
     scheduleReconnect();
     return;
   }
@@ -718,12 +799,20 @@ function connectWebSocket() {
 
   ws.onopen = () => {
     reconnectDelayMs = 1500;
-    setAgentConnected(true);
+    wsConnected = true;
+    updateHostedConnectionState();
+    if (isHostedMode && httpApiState !== "ok") {
+      // Valida se a API HTTP (CORS/PNA) também está liberada no agente local
+      fetchState();
+    }
   };
 
   ws.onmessage = (ev) => {
     try {
-      setAgentConnected(true);
+      if (!wsConnected) {
+        wsConnected = true;
+        updateHostedConnectionState();
+      }
       render(JSON.parse(ev.data));
     } catch (err) {
       console.error("Erro ao processar WebSocket:", err);
@@ -733,7 +822,8 @@ function connectWebSocket() {
   ws.onclose = () => {
     if (activeSocket !== ws) return;
     activeSocket = null;
-    setAgentConnected(false);
+    wsConnected = false;
+    updateHostedConnectionState();
     scheduleReconnect();
   };
 
@@ -1594,7 +1684,9 @@ if (hostedPortForm) {
     agentBase = parsed;
     localStorage.setItem("zwiftant-agent", agentBase);
     reconnectDelayMs = 1500;
-    renderHostedBanner();
+    wsConnected = false;
+    httpApiState = "unknown";
+    updateHostedConnectionState();
     fetchState();
     connectWebSocket();
   });

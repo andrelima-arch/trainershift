@@ -121,11 +121,11 @@ You can adjust these directly in the **Settings (⚙️)** modal in the UI (or e
 Requires the [Rust toolchain](https://rustup.rs/) (edition 2024, MSVC target on Windows):
 
 ```powershell
-cargo test
-cargo build --release
+# Standardized release package (tests + release build + portable folder + .zip + SHA256SUMS.txt)
+.\scripts\build-release.ps1
 ```
 
-The release executable is written to `target\release\zwift-ant.exe`.
+Outputs are written to `dist\` (`dist\zwift-ant.exe`, `dist\portable\`, `dist\zwift-ant-v<version>-windows-x64.zip`, and `dist\SHA256SUMS.txt`). You can also run `cargo build --release` directly (`target\release\zwift-ant.exe`).
 
 ## Disclaimer
 

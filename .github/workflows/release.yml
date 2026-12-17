@@ -17,30 +17,9 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run tests
-        run: cargo test
-
-      - name: Build release binary
-        run: cargo build --release
-
-      - name: Package portable archive
+      - name: Build and package standardized release
         shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Copy-Item target\release\zwift-ant.exe dist\zwift-ant.exe
-          Copy-Item zwift-ant.example.json dist\zwift-ant.example.json
-          Copy-Item LICENSE dist\LICENSE
-          Compress-Archive -Path dist\* -DestinationPath "zwift-ant-${{ github.ref_name }}-windows-x64.zip" -Force
-
-      - name: Generate SHA-256 checksums
-        shell: pwsh
-        run: |
-          $zipName = "zwift-ant-${{ github.ref_name }}-windows-x64.zip"
-          $exeHash = (Get-FileHash -Path "target\release\zwift-ant.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
-          $zipHash = (Get-FileHash -Path $zipName -Algorithm SHA256).Hash.ToLowerInvariant()
-          $content = "$exeHash  zwift-ant.exe`n$zipHash  $zipName`n"
-          [System.IO.File]::WriteAllText("SHA256SUMS.txt", $content, [System.Text.UTF8Encoding]::new($false))
-          Get-Content SHA256SUMS.txt
+        run: .\scripts\build-release.ps1 -Version "${{ github.ref_name }}" -CheckTagMatch
 
       - name: Publish GitHub Release
         shell: pwsh
@@ -48,8 +27,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "${{ github.ref_name }}" `
-            "target\release\zwift-ant.exe" `
-            "zwift-ant-${{ github.ref_name }}-windows-x64.zip" `
-            "SHA256SUMS.txt" `
+            "dist\zwift-ant.exe" `
+            "dist\zwift-ant-${{ github.ref_name }}-windows-x64.zip" `
+            "dist\SHA256SUMS.txt" `
             --title "ZwiftANT ${{ github.ref_name }}" `
             --generate-notes

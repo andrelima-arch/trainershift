@@ -121,11 +121,11 @@ Você pode ajustar diretamente no botão **Configurações (⚙️)** da interfa
 Requer o [Rust](https://rustup.rs/) (edition 2024, target MSVC no Windows):
 
 ```powershell
-cargo test
-cargo build --release
+# Empacotamento padronizado de release (testes + build release + pasta portátil + .zip + SHA256SUMS.txt)
+.\scripts\build-release.ps1
 ```
 
-O executável compilado fica em `target\release\zwift-ant.exe`.
+Os arquivos ficam em `dist\` (`dist\zwift-ant.exe`, `dist\portable\`, `dist\zwift-ant-v<versão>-windows-x64.zip` e `dist\SHA256SUMS.txt`). Se preferir, também é possível rodar `cargo build --release` direto (`target\release\zwift-ant.exe`).
 
 ## Aviso legal
 

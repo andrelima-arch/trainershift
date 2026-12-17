@@ -104,10 +104,13 @@ struct InternalState {
     ble_controller_error: Option<String>,
     // Telemetria e Física (peso/vento/crr/inclinação recebidos do app ou configurados)
     power_watts: u16,
+    raw_power_watts: u16,
     cadence_rpm: u8,
     heart_rate_bpm: u8,
     smoothed_cadence_rpm: f64,
     last_pedaling_instant: Instant,
+    last_power_drop_log: Option<Instant>,
+    urgent_tx_rev: u64,
     trainer_speed_kmh: f64,
     zwift_grade_pct: f64,
     wind_mps: f64,
@@ -170,10 +173,13 @@ impl InternalState {
             ble_controller_name: None,
             ble_controller_error: None,
             power_watts: 0,
+            raw_power_watts: 0,
             cadence_rpm: 0,
             heart_rate_bpm: 0,
             smoothed_cadence_rpm: 70.0,
             last_pedaling_instant: Instant::now() - std::time::Duration::from_secs(10),
+            last_power_drop_log: None,
+            urgent_tx_rev: 0,
             trainer_speed_kmh: 0.0,
             zwift_grade_pct: 0.0,
             wind_mps: 0.0,
@@ -245,8 +251,10 @@ impl InternalState {
                 kind: "sample",
                 t_sec: 0.0,
                 power: self.power_watts,
+                raw_power: self.raw_power_watts,
                 cadence: self.cadence_rpm,
                 heart_rate_bpm: self.heart_rate_bpm,
+                hrm_connected: self.hrm_connected,
                 speed_kmh: (speed * 10.0).round() / 10.0,
                 virtual_gear: self.virtual_gear,
                 zwift_ratio: (self.zwift_gear_ratio * 100.0).round() / 100.0,
@@ -507,6 +515,10 @@ impl InternalState {
         true
     }
 
+    fn mark_urgent_tx(&mut self) {
+        self.urgent_tx_rev = self.urgent_tx_rev.wrapping_add(1);
+    }
+
     fn recompute_physics(&mut self) -> TrainerResistanceCommand {
         let out = compute_trainer_target(&PhysicsInput {
             zwift_grade_pct: self.zwift_grade_pct,
@@ -544,6 +556,7 @@ impl InternalState {
             wind_mps: self.wind_mps,
             rider_weight_kg: self.rider_weight_kg,
             bike_weight_kg: self.bike_weight_kg,
+            urgent_rev: self.urgent_tx_rev,
         }
     }
 
@@ -630,6 +643,27 @@ impl Bridge {
 
         let mut initial = InternalState::new(config.clone(), dircon_handle.advertised_name.clone());
         let initial_cmd = initial.recompute_physics();
+        // Inicia gravação automática de 1 arquivo de log por abertura do aplicativo
+        match initial.recorder.start(
+            initial.config.gear_factor,
+            initial.rider_weight_kg,
+            initial.bike_weight_kg,
+            initial.config.control_mode,
+            initial.trainer_device_id,
+            &initial.zwift_advertised_name,
+        ) {
+            Ok(path) => {
+                info!("Log automático da sessão iniciado em: {}", path);
+                initial.push_log_line(format!("Gravando log da sessão → {}", path));
+            }
+            Err(err) => {
+                warn!("Falha ao iniciar log automático da sessão: {}", err);
+                initial.push_log_line(format!(
+                    "Aviso: não foi possível iniciar o log automático ({})",
+                    err
+                ));
+            }
+        }
         initial.push_log(format!(
             "Ponte Zwift ativa automaticamente como '{}' — abra o Zwift e pareie via rede/Wi-Fi.",
             dircon_handle.advertised_name
@@ -685,6 +719,7 @@ impl Bridge {
                                 s.trainer_connected = true;
                                 s.trainer_device_id = device_id;
                                 s.push_log(format!("Smart Trainer ANT+ FE-C conectado (ID {})", device_id));
+                                s.mark_urgent_tx();
                                 let cmd = s.recompute_physics();
                                 let _ = ant_cmd_loop.send(cmd);
                             }
@@ -694,15 +729,36 @@ impl Bridge {
                                 }
                                 s.trainer_connected = false;
                                 s.power_watts = 0;
+                                s.raw_power_watts = 0;
                                 s.cadence_rpm = 0;
                                 s.trainer_speed_kmh = 0.0;
                             }
-                            AntEvent::Telemetry { power_watts, cadence_rpm, speed_kmh } => {
+                            AntEvent::Telemetry { power_watts, raw_power_watts, cadence_rpm, speed_kmh } => {
+                                let now = Instant::now();
+                                let prev_raw = s.raw_power_watts;
                                 let dt = s.last_tel_instant.elapsed().as_secs_f64().clamp(0.0, 2.0);
-                                s.last_tel_instant = Instant::now();
+                                s.last_tel_instant = now;
                                 s.power_watts = power_watts;
+                                s.raw_power_watts = raw_power_watts;
                                 s.cadence_rpm = cadence_rpm;
                                 s.trainer_speed_kmh = speed_kmh;
+
+                                // Diagnóstico discreto no .jsonl para quedas abruptas (ex.: 500 W → 0 W)
+                                if prev_raw >= 250
+                                    && raw_power_watts == 0
+                                    && s.last_power_drop_log.is_none_or(|t| {
+                                        now.duration_since(t) >= std::time::Duration::from_secs(5)
+                                    })
+                                {
+                                    s.last_power_drop_log = Some(now);
+                                    let diag = format!(
+                                        "diag: queda abrupta de potência bruta {}W→0W (reportada={}W, cad={}rpm, vel={:.1}km/h, grade={:+.1}%)",
+                                        prev_raw, power_watts, cadence_rpm, speed_kmh, s.trainer_grade_pct
+                                    );
+                                    debug!("{}", diag);
+                                    s.recorder.record_event(&diag);
+                                    s.report_recording_error();
+                                }
 
                                 // Suaviza cadência (EMA tau=1.0s) para eliminar jitter no freio do rolo
                                 // e evita salto brusco ao parar/arrancar (segura 3s em coasting, relaxa suavemente p/ 70 RPM)
@@ -738,12 +794,18 @@ impl Bridge {
                             }
                             AntEvent::HrmConnected { device_id } => {
                                 let was_connected = s.hrm_connected;
+                                let prev_id = s.hrm_device_id;
                                 s.hrm_connected = true;
                                 s.hrm_device_id = device_id;
                                 if !was_connected {
                                     s.push_log(format!(
                                         "Monitor Cardíaco ANT+ HRM conectado (ID {})",
                                         device_id
+                                    ));
+                                } else if prev_id != device_id && device_id != 0 {
+                                    s.push_log(format!(
+                                        "Monitor Cardíaco ANT+ HRM trocou de sensor (ID {} → {})",
+                                        prev_id, device_id
                                     ));
                                 }
                             }
@@ -774,6 +836,7 @@ impl Bridge {
                                 s.connected_dircon_clients.remove(&client_id);
                                 if s.connected_dircon_clients.is_empty() {
                                     s.on_training_app_disconnected();
+                                    s.mark_urgent_tx();
                                     let reset_cmd = s.recompute_physics();
                                     let _ = ant_cmd_loop.send(reset_cmd);
                                     s.push_log("App de treino desconectado (inclinação relaxada para 0%)");
@@ -842,6 +905,7 @@ impl Bridge {
                                         s.push_log(msg);
                                     }
                                 }
+                                s.mark_urgent_tx();
                                 let new_cmd = s.recompute_physics();
                                 let _ = ant_cmd_loop.send(new_cmd);
                                 if gear_ratio_changed && s.virtual_gear != prev_gear {
@@ -860,6 +924,7 @@ impl Bridge {
                                 let is_latest = s.connected_dircon_clients.iter().copied().max()
                                     .is_none_or(|max_id| client_id >= max_id);
                                 if is_latest && s.apply_ftms_simulation(wind_mps, grade_pct, crr, cw) {
+                                    s.mark_urgent_tx();
                                     let new_cmd = s.recompute_physics();
                                     let _ = ant_cmd_loop.send(new_cmd);
                                 }
@@ -869,6 +934,7 @@ impl Bridge {
                                 let is_latest = s.connected_dircon_clients.iter().copied().max()
                                     .is_none_or(|max_id| client_id >= max_id);
                                 if is_latest && s.apply_ftms_basic_resistance(level) {
+                                    s.mark_urgent_tx();
                                     let new_cmd = s.recompute_physics();
                                     let _ = ant_cmd_loop.send(new_cmd);
                                 }
@@ -888,6 +954,7 @@ impl Bridge {
                             }
                             BleShifterEvent::ShiftUp => {
                                 if s.apply_ble_shift(1) {
+                                    s.mark_urgent_tx();
                                     let new_cmd = s.recompute_physics();
                                     let _ = ant_cmd_loop.send(new_cmd);
                                     let gear_now = s.virtual_gear;
@@ -896,6 +963,7 @@ impl Bridge {
                             }
                             BleShifterEvent::ShiftDown => {
                                 if s.apply_ble_shift(-1) {
+                                    s.mark_urgent_tx();
                                     let new_cmd = s.recompute_physics();
                                     let _ = ant_cmd_loop.send(new_cmd);
                                     let gear_now = s.virtual_gear;
@@ -963,6 +1031,7 @@ impl Bridge {
         let mut s = self.state.write().await;
         s.config.gear_factor = factor.clamp(0.25, 4.00);
         s.config.save();
+        s.mark_urgent_tx();
         let cmd = s.recompute_physics();
         let _ = self.ant_cmd_tx.send(cmd);
         let msg = format!(
@@ -990,6 +1059,7 @@ impl Bridge {
         s.apply_weight_setting(rider_weight_kg, bike_weight_kg, use_custom_weight);
         s.config.save();
 
+        s.mark_urgent_tx();
         let cmd = s.recompute_physics();
         let _ = self.ant_cmd_tx.send(cmd);
         let msg = if use_custom_weight {
@@ -1019,6 +1089,7 @@ impl Bridge {
             s.config.save();
         }
         if grade_changed {
+            s.mark_urgent_tx();
             let cmd = s.recompute_physics();
             let _ = self.ant_cmd_tx.send(cmd);
             let msg = format!(
@@ -1103,6 +1174,7 @@ impl Bridge {
         let mut s = self.state.write().await;
         s.config.control_mode = mode;
         s.config.save();
+        s.mark_urgent_tx();
         let cmd = s.recompute_physics();
         let _ = self.ant_cmd_tx.send(cmd);
         s.push_log(format!("Modo de resistência ANT+ alterado para {:?}", mode));
@@ -1150,6 +1222,7 @@ impl Bridge {
         let next = shifted_gear(s.virtual_gear, delta);
         s.zwift_gear_ratio = ratio_from_gear_index(next);
         s.gear_source = "Manual".into();
+        s.mark_urgent_tx();
         let cmd = s.recompute_physics();
         let _ = self.ant_cmd_tx.send(cmd);
         let snap = s.snapshot();
@@ -1162,6 +1235,7 @@ impl Bridge {
         let clamped = clamp_gear(gear);
         s.zwift_gear_ratio = ratio_from_gear_index(clamped);
         s.gear_source = "Manual".into();
+        s.mark_urgent_tx();
         let cmd = s.recompute_physics();
         let _ = self.ant_cmd_tx.send(cmd);
         let snap = s.snapshot();

@@ -82,6 +82,7 @@ pub enum AntEvent {
     TrainerDisconnected,
     Telemetry {
         power_watts: u16,
+        raw_power_watts: u16,
         cadence_rpm: u8,
         speed_kmh: f64,
     },
@@ -105,6 +106,9 @@ pub struct TrainerResistanceCommand {
     pub wind_mps: f64,
     pub rider_weight_kg: f64,
     pub bike_weight_kg: f64,
+    /// Revisão incrementada em mudanças urgentes (troca de marcha, inclinação do Zwift,
+    /// fator de marcha, limites ou peso). Oscilações puras de cadência mantêm o valor.
+    pub urgent_rev: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -245,14 +249,28 @@ impl FecTxScheduler {
         let res_changed = match self.last_res_acked {
             None => true,
             Some(prev) => {
+                let urgent = cmd.urgent_rev != prev.urgent_rev;
+                let cadence_cooldown_ok =
+                    now.duration_since(self.last_res_ack_time) >= Duration::from_millis(500);
                 cmd.mode != prev.mode
                     || match cmd.mode {
                         ControlMode::SimulationGrade => {
-                            (cmd.grade_pct - prev.grade_pct).abs() >= 0.05
-                                || (cmd.crr - prev.crr).abs() >= 0.0002
+                            let grade_diff = (cmd.grade_pct - prev.grade_pct).abs();
+                            (cmd.crr - prev.crr).abs() >= 0.0002
+                                || if urgent || grade_diff >= 0.50 {
+                                    grade_diff >= 0.05
+                                } else {
+                                    grade_diff >= 0.20 && cadence_cooldown_ok
+                                }
                         }
                         ControlMode::BasicResistance => {
-                            (cmd.basic_resistance_pct - prev.basic_resistance_pct).abs() >= 0.5
+                            let res_diff =
+                                (cmd.basic_resistance_pct - prev.basic_resistance_pct).abs();
+                            if urgent || res_diff >= 2.0 {
+                                res_diff >= 0.5
+                            } else {
+                                res_diff >= 1.0 && cadence_cooldown_ok
+                            }
                         }
                     }
             }
@@ -343,6 +361,7 @@ impl Default for TrainerResistanceCommand {
             wind_mps: 0.0,
             rider_weight_kg: 75.0,
             bike_weight_kg: 9.0,
+            urgent_rev: 0,
         }
     }
 }
@@ -392,12 +411,20 @@ pub fn build_fec_user_config_page(rider_kg: f64, bike_kg: f64) -> [u8; 8] {
     [0x37, u_lo, u_hi, 0xFF, byte4, byte5, 70, 0xFF] // wheel diameter 0.70m
 }
 
-/// Decodifica batimentos por minuto (BPM) e contador de batimentos de qualquer página ANT+ HRM.
-/// Em todas as páginas do perfil ANT+ HRM (0..7), `data[6]` é o Beat Count e `data[7]` é o Computed HR.
-pub fn decode_ant_hrm_page(data: &[u8]) -> Option<(u8, u8)> {
+/// Campos comuns a todas as páginas do perfil ANT+ HRM (0..7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HrmPage {
+    pub bpm: u8,
+    pub beat_count: u8,
+    pub beat_time_1024: u16,
+}
+
+/// Decodifica BPM, contador de batimentos e timestamp de batimento (1/1024 s) de qualquer página ANT+ HRM.
+pub fn decode_ant_hrm_page_full(data: &[u8]) -> Option<HrmPage> {
     if data.len() < 8 {
         return None;
     }
+    let beat_time_1024 = u16::from_le_bytes([data[4], data[5]]);
     let beat_count = data[6];
     let raw_bpm = data[7];
     let bpm = if (1..=254).contains(&raw_bpm) {
@@ -405,7 +432,71 @@ pub fn decode_ant_hrm_page(data: &[u8]) -> Option<(u8, u8)> {
     } else {
         0
     };
-    Some((bpm, beat_count))
+    Some(HrmPage {
+        bpm,
+        beat_count,
+        beat_time_1024,
+    })
+}
+
+/// Decodifica batimentos por minuto (BPM) e contador de batimentos de qualquer página ANT+ HRM.
+/// Em todas as páginas do perfil ANT+ HRM (0..7), `data[6]` é o Beat Count e `data[7]` é o Computed HR.
+pub fn decode_ant_hrm_page(data: &[u8]) -> Option<(u8, u8)> {
+    decode_ant_hrm_page_full(data).map(|p| (p.bpm, p.beat_count))
+}
+
+/// Rastreia batimentos ANT+ HRM e zera o BPM quando o sensor congela `beat_count` ou
+/// `beat_time_1024` por mais de 8 s (ex.: cinta retirada do peito ainda em standby).
+#[derive(Debug, Clone)]
+pub struct HrmTracker {
+    last_beat_count: Option<u8>,
+    last_beat_time: Option<u16>,
+    seen_nonzero_beat_time: bool,
+    last_beat_change: Instant,
+}
+
+impl HrmTracker {
+    pub const STALE_AFTER: Duration = Duration::from_secs(8);
+
+    pub fn new(now: Instant) -> Self {
+        Self {
+            last_beat_count: None,
+            last_beat_time: None,
+            seen_nonzero_beat_time: false,
+            last_beat_change: now,
+        }
+    }
+
+    pub fn reset(&mut self, now: Instant) {
+        self.last_beat_count = None;
+        self.last_beat_time = None;
+        self.seen_nonzero_beat_time = false;
+        self.last_beat_change = now;
+    }
+
+    pub fn update(&mut self, page: HrmPage, now: Instant) -> u8 {
+        if page.beat_time_1024 != 0 {
+            self.seen_nonzero_beat_time = true;
+        }
+        let progressed = match self.last_beat_count {
+            None => true,
+            Some(prev_count) => {
+                prev_count != page.beat_count
+                    && (!self.seen_nonzero_beat_time
+                        || self.last_beat_time != Some(page.beat_time_1024))
+            }
+        };
+        if progressed {
+            self.last_beat_count = Some(page.beat_count);
+            self.last_beat_time = Some(page.beat_time_1024);
+            self.last_beat_change = now;
+            page.bpm
+        } else if now.duration_since(self.last_beat_change) > Self::STALE_AFTER {
+            0
+        } else {
+            page.bpm
+        }
+    }
 }
 
 /// Device Number da extensão "flagged" de uma mensagem de dados ANT+
@@ -434,28 +525,43 @@ pub struct FecPage19 {
     pub event_count: u8,
     /// `None` quando o rolo marca a cadência como inválida (`0xFF`).
     pub cadence_rpm: Option<u8>,
+    /// Potência acumulada em watts (bytes 3..4 LE, wrap em 65536 W).
+    pub accumulated_power: u16,
     /// `None` quando o rolo marca a potência como inválida (`0x0FFF`).
     pub power_watts: Option<u16>,
 }
 
 pub fn decode_fec_page19(data: &[u8; 8]) -> FecPage19 {
+    let accumulated_power = u16::from_le_bytes([data[3], data[4]]);
     let power_raw = (data[5] as u16) | (((data[6] & 0x0F) as u16) << 8);
     FecPage19 {
         event_count: data[1],
         cadence_rpm: (data[2] != 0xFF).then_some(data[2]),
+        accumulated_power,
         power_watts: (power_raw != 0x0FFF).then_some(power_raw),
     }
 }
 
-/// Mantém a última potência/cadência válidas da página 0x19 e zera os valores quando
-/// o rolo repete o mesmo pacote por mais de 5 s (buffer congelado depois que o ciclista para).
+/// Mantém a última potência/cadência válidas da página 0x19, usa `accumulated_power`
+/// conforme a spec ANT+ FE-C quando há perda de pacotes ou zero espúrio com energia acumulada,
+/// filtra no máximo 1 pacote isolado de 0 W com cadência ativa (sem criar "sticky watts"),
+/// e zera os valores quando o rolo congela o buffer por mais de 5 s.
 #[derive(Debug, Clone)]
 pub struct Page19Tracker {
     last_event_count: Option<u8>,
+    last_accum_power: u16,
     last_change: Instant,
     /// Últimos valores válidos vistos no pacote (o que o rolo está mandando).
     packet_power_watts: u16,
     packet_cadence_rpm: u8,
+    /// Potência instantânea bruta para diagnóstico/log (zerada se buffer congelar).
+    raw_power_watts: u16,
+    /// Último instante com potência positiva real (limita janela do filtro de glitch).
+    last_nonzero_power_at: Option<Instant>,
+    /// Último instante em que um glitch isolado de 0 W foi filtrado (evita inflar potência).
+    last_zero_glitch_at: Option<Instant>,
+    /// `true` quando estamos segurando a potência anterior sobre 1 único pacote 0 W.
+    zero_glitch_held: bool,
     /// Valores reportados (zerados quando o buffer congela).
     power_watts: u16,
     cadence_rpm: u8,
@@ -463,16 +569,34 @@ pub struct Page19Tracker {
 
 impl Page19Tracker {
     pub const STALE_AFTER: Duration = Duration::from_secs(5);
+    /// Acima de 16 eventos perdidos (~4 s), descarta o delta de potência acumulada (evita wrap múltiplo).
+    pub const MAX_ACCUM_EVENT_GAP: u8 = 16;
+    /// Teto plausível para média via `accumulated_power` (protege contra reset de contador no rolo).
+    pub const MAX_PLAUSIBLE_AVG_POWER: u16 = 2500;
+    /// Janela máxima para segurar 1 único pacote 0 W isolado com cadência ativa (anti sticky watts).
+    pub const ZERO_GLITCH_MAX_HOLD: Duration = Duration::from_millis(600);
+    /// Intervalo mínimo entre dois filtramentos de 0 W isolado (evita inflar oscilação 500/0/500).
+    pub const ZERO_GLITCH_COOLDOWN: Duration = Duration::from_secs(3);
 
     pub fn new(now: Instant) -> Self {
         Self {
             last_event_count: None,
+            last_accum_power: 0,
             last_change: now,
             packet_power_watts: 0,
             packet_cadence_rpm: 0,
+            raw_power_watts: 0,
+            last_nonzero_power_at: None,
+            last_zero_glitch_at: None,
+            zero_glitch_held: false,
             power_watts: 0,
             cadence_rpm: 0,
         }
+    }
+
+    /// Última potência instantânea bruta recebida na Page 0x19 (0 se congelada).
+    pub fn raw_power_watts(&self) -> u16 {
+        self.raw_power_watts
     }
 
     /// Aplica um pacote e devolve `(potência, cadência)` a reportar.
@@ -480,23 +604,92 @@ impl Page19Tracker {
         // Campo inválido (0xFF / 0x0FFF) mantém o último valor válido do rolo.
         let pkt_cad = page.cadence_rpm.unwrap_or(self.packet_cadence_rpm);
         let pkt_pow = page.power_watts.unwrap_or(self.packet_power_watts);
+        let prev_event_count = self.last_event_count;
+        let prev_accum_power = self.last_accum_power;
 
         // Compara com o último *pacote*, não com o valor reportado: depois de zerar um
         // buffer congelado, o mesmo pacote repetido não pode contar como mudança.
-        let progressed = self.last_event_count != Some(page.event_count)
+        let progressed = prev_event_count != Some(page.event_count)
             || pkt_pow != self.packet_power_watts
             || pkt_cad != self.packet_cadence_rpm;
         if progressed {
+            let mut resolved_power = pkt_pow;
+
+            // Spec ANT+ FE-C (Page 0x19): `0x0FFF` invalida instantânea E acumulada;
+            // quando válida e o contador avançou, Δaccum / Δevents recupera potência real
+            // em perda de pacotes (Δevents > 1) ou se o instantâneo zerou apesar de energia acumulada.
+            if page.power_watts.is_some()
+                && let Some(prev_ev) = prev_event_count
+            {
+                let delta_events = page.event_count.wrapping_sub(prev_ev);
+                if (1..=Self::MAX_ACCUM_EVENT_GAP).contains(&delta_events) {
+                    let delta_accum = page.accumulated_power.wrapping_sub(prev_accum_power);
+                    if delta_accum > 0 {
+                        let avg = ((delta_accum as u32 + (delta_events as u32 / 2))
+                            / delta_events as u32) as u16;
+                        if avg <= Self::MAX_PLAUSIBLE_AVG_POWER
+                            && (delta_events > 1 || pkt_pow == 0)
+                        {
+                            resolved_power = avg;
+                        }
+                    }
+                }
+            }
+
+            // Proteção estrita contra glitch isolado de 1 pacote 0 W enquanto o rolo ainda
+            // reporta cadência > 0 (sem "sticky watts" em paradas reais e sem inflar oscilações):
+            // - cadência == 0: zera IMEDIATAMENTE.
+            // - 2º pacote 0 W seguido ou > 600 ms desde última potência > 0: zera IMEDIATAMENTE.
+            // - cooldown de 3 s impede transformar alternância 500/0/500 em 500 contínuo.
+            let can_bridge_zero = resolved_power == 0
+                && self.power_watts > 0
+                && pkt_cad > 0
+                && !self.zero_glitch_held
+                && self
+                    .last_nonzero_power_at
+                    .is_some_and(|t| now.duration_since(t) <= Self::ZERO_GLITCH_MAX_HOLD)
+                && self
+                    .last_zero_glitch_at
+                    .is_none_or(|t| now.duration_since(t) >= Self::ZERO_GLITCH_COOLDOWN);
+
+            let reported_power = if can_bridge_zero {
+                self.zero_glitch_held = true;
+                self.last_zero_glitch_at = Some(now);
+                self.power_watts
+            } else {
+                self.zero_glitch_held = false;
+                if resolved_power > 0 {
+                    self.last_nonzero_power_at = Some(now);
+                }
+                resolved_power
+            };
+
             self.last_event_count = Some(page.event_count);
+            if page.power_watts.is_some() {
+                self.last_accum_power = page.accumulated_power;
+            }
             self.last_change = now;
             self.packet_power_watts = pkt_pow;
             self.packet_cadence_rpm = pkt_cad;
-            self.power_watts = pkt_pow;
+            self.raw_power_watts = pkt_pow;
+            self.power_watts = reported_power;
             self.cadence_rpm = pkt_cad;
+        } else if self.zero_glitch_held
+            && self
+                .last_nonzero_power_at
+                .is_none_or(|t| now.duration_since(t) > Self::ZERO_GLITCH_MAX_HOLD)
+        {
+            // Se o buffer congelou logo em cima de um 0 W que estava em observação,
+            // zera assim que passa a janela curta (600 ms) em vez de esperar 5 s.
+            self.power_watts = 0;
+            self.raw_power_watts = 0;
+            self.zero_glitch_held = false;
         } else if now.duration_since(self.last_change) > Self::STALE_AFTER {
             // Proteção contra buffer congelado quando o ciclista para de pedalar
             self.power_watts = 0;
+            self.raw_power_watts = 0;
             self.cadence_rpm = 0;
+            self.zero_glitch_held = false;
         }
         (self.power_watts, self.cadence_rpm)
     }
@@ -504,6 +697,7 @@ impl Page19Tracker {
     /// Chamado quando o sinal do rolo é perdido: o próximo pacote conta como novo.
     pub fn forget_event_count(&mut self) {
         self.last_event_count = None;
+        self.zero_glitch_held = false;
     }
 }
 
@@ -800,6 +994,7 @@ fn ant_worker_loop(
 
                 let _ = event_tx.send(AntEvent::Telemetry {
                     power_watts: power,
+                    raw_power_watts: power,
                     cadence_rpm: cadence,
                     speed_kmh: speed,
                 });
@@ -1289,8 +1484,7 @@ fn run_ant_session(
     let mut hrm_device_id: u16 = preferred_hrm_device_id;
     let mut last_hrm_rx_time = Instant::now();
     let mut last_hrm_bpm: u8 = 0;
-    let mut last_hrm_beat_count: Option<u8> = None;
-    let mut last_hrm_beat_change = Instant::now();
+    let mut hrm_tracker = HrmTracker::new(Instant::now());
     let mut last_hrm_emit = Instant::now() - Duration::from_secs(5);
 
     // Estado da fila TX de 1 pacote em voo (Canal 0 FE-C, respeita o slot de 4 Hz / 250 ms do ANT+)
@@ -1321,8 +1515,9 @@ fn run_ant_session(
             hrm_channel_open = false;
             if hrm_connected {
                 hrm_connected = false;
+                hrm_device_id = preferred_hrm_device_id;
                 last_hrm_bpm = 0;
-                last_hrm_beat_count = None;
+                hrm_tracker.reset(Instant::now());
                 let _ = event_tx.send(AntEvent::HrmDisconnected);
             }
             info!("Canal 1 ANT+ HRM desativado");
@@ -1443,10 +1638,13 @@ fn run_ant_session(
                                 }
                                 // Page 0x19 (25): Specific Trainer / Stationary Bike Data
                                 0x19 => {
+                                    let decoded = decode_fec_page19(page);
                                     let (power_watts, cadence_rpm) =
-                                        page19.update(decode_fec_page19(page), Instant::now());
+                                        page19.update(decoded, Instant::now());
+                                    let raw_power_watts = page19.raw_power_watts();
                                     let _ = event_tx.send(AntEvent::Telemetry {
                                         power_watts,
+                                        raw_power_watts,
                                         cadence_rpm,
                                         speed_kmh: latest_speed_kmh,
                                     });
@@ -1475,16 +1673,8 @@ fn run_ant_session(
                                 });
                             }
 
-                            if let Some((mut bpm, beat_count)) = decode_ant_hrm_page(data) {
-                                if last_hrm_beat_count != Some(beat_count) {
-                                    last_hrm_beat_count = Some(beat_count);
-                                    last_hrm_beat_change = now;
-                                } else if now.duration_since(last_hrm_beat_change)
-                                    > Duration::from_secs(8)
-                                {
-                                    bpm = 0;
-                                }
-
+                            if let Some(hrm_page) = decode_ant_hrm_page_full(data) {
+                                let bpm = hrm_tracker.update(hrm_page, now);
                                 if bpm != last_hrm_bpm
                                     || now.duration_since(last_hrm_emit) >= Duration::from_secs(1)
                                 {
@@ -1531,8 +1721,9 @@ fn run_ant_session(
         // Detecta desconexão do sensor cardíaco ANT+ se passar > 6s sem pacotes
         if hrm_connected && last_hrm_rx_time.elapsed() > Duration::from_secs(6) {
             hrm_connected = false;
+            hrm_device_id = preferred_hrm_device_id;
             last_hrm_bpm = 0;
-            last_hrm_beat_count = None;
+            hrm_tracker.reset(Instant::now());
             warn!("Sinal do sensor cardíaco ANT+ perdido (timeout 6s)");
             let _ = event_tx.send(AntEvent::HrmDisconnected);
         }
@@ -1946,7 +2137,15 @@ mod edge_case_tests {
     #[test]
     fn page19_decodes_12_bit_power_ignoring_status_nibble() {
         let p = decode_fec_page19(&page19(7, 92, 0x0ABC));
-        assert_eq!(p, FecPage19 { event_count: 7, cadence_rpm: Some(92), power_watts: Some(0x0ABC) });
+        assert_eq!(
+            p,
+            FecPage19 {
+                event_count: 7,
+                cadence_rpm: Some(92),
+                accumulated_power: 0,
+                power_watts: Some(0x0ABC),
+            }
+        );
     }
 
     #[test]
@@ -2035,5 +2234,203 @@ mod edge_case_tests {
         t.forget_event_count();
         // Mesmo pacote 10 s depois: depois de esquecer o contador, conta como novo.
         assert_eq!(t.update(pkt, t0 + Duration::from_secs(10)), (180, 88));
+    }
+
+    fn page19_accum(event_count: u8, cadence: u8, accum_power: u16, power: u16) -> [u8; 8] {
+        let [a_lo, a_hi] = accum_power.to_le_bytes();
+        [
+            0x19,
+            event_count,
+            cadence,
+            a_lo,
+            a_hi,
+            (power & 0xFF) as u8,
+            ((power >> 8) & 0x0F) as u8 | 0x30,
+            0x00,
+        ]
+    }
+
+    #[test]
+    fn page19_decodes_accumulated_power_little_endian() {
+        let p = decode_fec_page19(&page19_accum(12, 85, 0xABCD, 500));
+        assert_eq!(p.accumulated_power, 0xABCD);
+        assert_eq!(p.power_watts, Some(500));
+    }
+
+    #[test]
+    fn tracker_uses_accumulated_power_across_dropped_packets_and_wraparound() {
+        let t0 = Instant::now();
+        let mut t = Page19Tracker::new(t0);
+        assert_eq!(t.update(decode_fec_page19(&page19_accum(10, 85, 1000, 500)), t0), (500, 85));
+
+        // 2 pacotes perdidos (Δev = 3, Δaccum = 1000) com instantâneo 0 no ponto morto -> média 333 W
+        let t1 = t0 + Duration::from_millis(750);
+        assert_eq!(t.update(decode_fec_page19(&page19_accum(13, 80, 2000, 0)), t1), (333, 80));
+        assert_eq!(t.raw_power_watts(), 0);
+
+        // Wraparound de u8 (255 -> 1) e u16 (65400 -> 864 => Δaccum = 1000, Δev = 2 => 500 W)
+        let mut t_wrap = Page19Tracker::new(t0);
+        assert_eq!(t_wrap.update(decode_fec_page19(&page19_accum(255, 85, 65400, 400)), t0), (400, 85));
+        assert_eq!(
+            t_wrap.update(decode_fec_page19(&page19_accum(1, 85, 864, 0)), t0 + Duration::from_millis(500)),
+            (500, 85)
+        );
+    }
+
+    #[test]
+    fn tracker_rejects_implausible_accum_jump_and_large_event_gap() {
+        let t0 = Instant::now();
+        let mut t = Page19Tracker::new(t0);
+        t.update(decode_fec_page19(&page19_accum(1, 85, 1000, 200)), t0);
+        // Salto absurdo (> 2500 W/evento): usa instantâneo
+        assert_eq!(
+            t.update(decode_fec_page19(&page19_accum(2, 85, 5000, 210)), t0 + Duration::from_millis(250)),
+            (210, 85)
+        );
+        // Gap > MAX_ACCUM_EVENT_GAP (20 eventos): usa instantâneo
+        assert_eq!(
+            t.update(decode_fec_page19(&page19_accum(22, 85, 9000, 180)), t0 + Duration::from_secs(5)),
+            (180, 85)
+        );
+    }
+
+    #[test]
+    fn tracker_zeroes_immediately_when_cadence_is_zero_no_sticky_watts() {
+        let t0 = Instant::now();
+        let mut t = Page19Tracker::new(t0);
+        assert_eq!(t.update(decode_fec_page19(&page19(10, 85, 500)), t0), (500, 85));
+        // Parada real com cadência 0: vai para 0 W no mesmo instante (0 ms de sticky watts)
+        assert_eq!(
+            t.update(decode_fec_page19(&page19(11, 0, 0)), t0 + Duration::from_millis(250)),
+            (0, 0)
+        );
+    }
+
+    #[test]
+    fn tracker_bridges_one_isolated_zero_glitch_with_cadence_but_never_sticks() {
+        let t0 = Instant::now();
+        let mut t = Page19Tracker::new(t0);
+        assert_eq!(t.update(decode_fec_page19(&page19(10, 85, 500)), t0), (500, 85));
+        // 1º pacote 0 W com cadência ativa (82 rpm) -> segura 1 único pacote
+        assert_eq!(
+            t.update(decode_fec_page19(&page19(11, 82, 0)), t0 + Duration::from_millis(250)),
+            (500, 82)
+        );
+        assert_eq!(t.raw_power_watts(), 0);
+        // 2º pacote 0 W seguido (parada real com atraso na cadência) -> zera imediatamente!
+        assert_eq!(
+            t.update(decode_fec_page19(&page19(12, 70, 0)), t0 + Duration::from_millis(500)),
+            (0, 70)
+        );
+    }
+
+    #[test]
+    fn tracker_frozen_buffer_on_zero_glitch_zeroes_after_600ms_not_5s() {
+        let t0 = Instant::now();
+        let mut t = Page19Tracker::new(t0);
+        assert_eq!(t.update(decode_fec_page19(&page19(10, 85, 500)), t0), (500, 85));
+        let glitch = decode_fec_page19(&page19(11, 82, 0));
+        assert_eq!(t.update(glitch, t0 + Duration::from_millis(250)), (500, 82));
+        // Buffer congelado no mesmo pacote de glitch: após 600 ms zera (sem esperar 5 s!)
+        assert_eq!(t.update(glitch, t0 + Duration::from_millis(700)), (0, 82));
+    }
+
+    #[test]
+    fn tracker_zero_glitch_cooldown_prevents_inflating_alternating_500_0_500() {
+        let t0 = Instant::now();
+        let mut t = Page19Tracker::new(t0);
+        assert_eq!(t.update(decode_fec_page19(&page19(10, 85, 500)), t0), (500, 85));
+        assert_eq!(
+            t.update(decode_fec_page19(&page19(11, 82, 0)), t0 + Duration::from_millis(250)),
+            (500, 82)
+        );
+        assert_eq!(
+            t.update(decode_fec_page19(&page19(12, 85, 500)), t0 + Duration::from_millis(500)),
+            (500, 85)
+        );
+        // Novo 0 W dentro do cooldown de 3 s: NÃO filtra, evitando inflar média real
+        assert_eq!(
+            t.update(decode_fec_page19(&page19(13, 82, 0)), t0 + Duration::from_millis(750)),
+            (0, 82)
+        );
+        // Depois de 3 s, um glitch isolado volta a ser protegido
+        assert_eq!(
+            t.update(decode_fec_page19(&page19(14, 85, 500)), t0 + Duration::from_millis(3500)),
+            (500, 85)
+        );
+        assert_eq!(
+            t.update(decode_fec_page19(&page19(15, 82, 0)), t0 + Duration::from_millis(3750)),
+            (500, 82)
+        );
+    }
+
+    #[test]
+    fn hrm_tracker_zeroes_frozen_beat_count_or_beat_time_and_allows_zero_beat_time_sensors() {
+        let t0 = Instant::now();
+        let mut h = HrmTracker::new(t0);
+        assert_eq!(h.update(HrmPage { bpm: 150, beat_count: 1, beat_time_1024: 1000 }, t0), 150);
+        assert_eq!(
+            h.update(HrmPage { bpm: 151, beat_count: 2, beat_time_1024: 1410 }, t0 + Duration::from_secs(1)),
+            151
+        );
+        // beat_count congelado por > 8 s -> zera
+        assert_eq!(
+            h.update(HrmPage { bpm: 151, beat_count: 2, beat_time_1024: 1410 }, t0 + Duration::from_secs(10)),
+            0
+        );
+        // beat_count muda mas beat_time não-zero continua congelado -> continua 0
+        assert_eq!(
+            h.update(HrmPage { bpm: 151, beat_count: 3, beat_time_1024: 1410 }, t0 + Duration::from_secs(11)),
+            0
+        );
+        // Batimento real (ambos avançam) -> recupera
+        assert_eq!(
+            h.update(HrmPage { bpm: 148, beat_count: 4, beat_time_1024: 2000 }, t0 + Duration::from_secs(12)),
+            148
+        );
+
+        // Sensor simples que sempre envia beat_time == 0 ainda funciona via beat_count
+        let mut simple = HrmTracker::new(t0);
+        assert_eq!(simple.update(HrmPage { bpm: 140, beat_count: 1, beat_time_1024: 0 }, t0), 140);
+        assert_eq!(
+            simple.update(HrmPage { bpm: 142, beat_count: 2, beat_time_1024: 0 }, t0 + Duration::from_secs(10)),
+            142
+        );
+    }
+
+    #[test]
+    fn tx_scheduler_throttles_cadence_jitter_but_sends_urgent_shifts_immediately() {
+        let t0 = Instant::now();
+        let mut sched = FecTxScheduler::new(t0);
+        let mut cmd = TrainerResistanceCommand::default();
+        let mut t = t0;
+        for _ in 0..3 {
+            let (kind, _) = sched.select_next(cmd, t).expect("init packet");
+            sched.on_send_started(kind, t);
+            t += Duration::from_millis(80);
+            sched.on_tx_completed(t);
+            t += Duration::from_millis(80);
+        }
+
+        // Micro-oscilação de cadência (+0.12% sem mudar urgent_rev) não dispara spam em 4 Hz
+        cmd.grade_pct = 0.12;
+        assert!(sched.select_next(cmd, t).is_none());
+
+        // Oscilação moderada de cadência (+0.25%) espera cooldown de 500 ms
+        cmd.grade_pct = 0.25;
+        assert!(sched.select_next(cmd, t).is_none());
+        let t_cool = t + Duration::from_millis(500);
+        let (k_cad, p_cad) = sched.select_next(cmd, t_cool).expect("cadence update after 500ms");
+        assert_eq!(p_cad[0], 0x33);
+        sched.on_send_started(k_cad, t_cool);
+        let t_ack = t_cool + Duration::from_millis(80);
+        sched.on_tx_completed(t_ack);
+
+        // Troca de marcha / mudança urgente (+0.12% com urgent_rev++) envia imediatamente após 60 ms
+        cmd.grade_pct = 0.37;
+        cmd.urgent_rev = 1;
+        let t_shift = t_ack + Duration::from_millis(70);
+        let (_, p_shift) = sched.select_next(cmd, t_shift).expect("urgent shift sends immediately");
+        assert_eq!(p_shift[0], 0x33);
     }
 }
