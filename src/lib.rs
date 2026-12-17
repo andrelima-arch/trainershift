@@ -12,6 +12,7 @@ pub mod bridge;
 pub mod config;
 pub mod desktop;
 pub mod dircon;
+pub mod engines;
 pub mod ftms;
 #[cfg(target_os = "windows")]
 pub mod libusb0_win;

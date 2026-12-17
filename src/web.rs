@@ -1,7 +1,7 @@
 //! Servidor HTTP + WebSocket (Axum) que serve a interface moderna embutida no executável.
 
-use crate::bridge::{Bridge, SettingsUpdate};
-use crate::config::ControlMode;
+use crate::bridge::{Bridge, MyWhooshSettingsUpdate, SettingsUpdate};
+use crate::config::{ControlMode, MyWhooshShiftMode, PlatformMode};
 use crate::tui::TuiLogBuffer;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Request, State};
@@ -46,6 +46,8 @@ pub fn router(state: WebState) -> Router {
         .route("/api/recording/toggle", post(api_recording_toggle))
         .route("/api/ble/connect", post(api_ble_connect))
         .route("/api/ble/disconnect", post(api_ble_disconnect))
+        .route("/api/platform", post(api_platform))
+        .route("/api/mywhoosh/settings", post(api_mywhoosh_settings))
         .with_state(state)
         .layer(middleware::from_fn(cors_middleware))
 }
@@ -353,6 +355,44 @@ async fn api_ble_connect(State(state): State<WebState>) -> impl IntoResponse {
 
 async fn api_ble_disconnect(State(state): State<WebState>) -> impl IntoResponse {
     Json(state.bridge.disconnect_ble_controller().await)
+}
+
+#[derive(Deserialize)]
+struct PlatformReq {
+    mode: PlatformMode,
+}
+
+async fn api_platform(
+    State(state): State<WebState>,
+    Json(req): Json<PlatformReq>,
+) -> impl IntoResponse {
+    Json(state.bridge.switch_platform(req.mode).await)
+}
+
+#[derive(Deserialize)]
+struct MyWhooshSettingsReq {
+    #[serde(default)]
+    shift_mode: Option<MyWhooshShiftMode>,
+    #[serde(default)]
+    dircon_enabled: Option<bool>,
+    #[serde(default)]
+    obc_name: Option<String>,
+}
+
+async fn api_mywhoosh_settings(
+    State(state): State<WebState>,
+    Json(req): Json<MyWhooshSettingsReq>,
+) -> impl IntoResponse {
+    Json(
+        state
+            .bridge
+            .update_mywhoosh_settings(MyWhooshSettingsUpdate {
+                shift_mode: req.shift_mode,
+                dircon_enabled: req.dircon_enabled,
+                obc_name: req.obc_name,
+            })
+            .await,
+    )
 }
 
 async fn ws_handler(

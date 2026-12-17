@@ -9,8 +9,18 @@
 
 use crate::ant_fec::{AntEvent, TrainerResistanceCommand, spawn_ant_worker};
 use crate::ble_shifter::{BleShifterCommand, BleShifterEvent, spawn_ble_shifter_task};
-use crate::config::{AppConfig, ControlMode, sanitize_advertised_name};
-use crate::dircon::{DirConEvent, TelemetryFrame, start_dircon_server};
+use crate::config::{
+    AppConfig, ControlMode, MyWhooshShiftMode, PlatformMode, sanitize_advertised_name,
+    sanitize_obc_name,
+};
+use crate::dircon::{DirConEvent, TelemetryFrame};
+use crate::engines::{
+    self, ActiveEngineHandles,
+    mywhoosh::{MyWhooshSessionState, MyWhooshSnapshot},
+};
+use crate::openbikecontrol::{
+    ObcDeviceStatus, ObcEvent, ObcOutboundFrame, encode_button_state, encode_device_status,
+};
 use crate::physics::{
     NEUTRAL_PHYSICAL_RATIO, PhysicsInput, clamp_gear, compute_trainer_target,
     ratio_from_gear_index, shifted_gear,
@@ -21,7 +31,7 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
-use tokio::sync::{RwLock, broadcast, mpsc, oneshot, watch};
+use tokio::sync::{Mutex, RwLock, broadcast, mpsc, oneshot, watch};
 use tracing::{debug, info, warn};
 
 const MAX_LOG_LINES: usize = 60;
@@ -72,11 +82,19 @@ pub struct SettingsUpdate {
     pub preferred_hrm_device_id: Option<u16>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct MyWhooshSettingsUpdate {
+    pub shift_mode: Option<MyWhooshShiftMode>,
+    pub dircon_enabled: Option<bool>,
+    pub obc_name: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct UiStateSnapshot {
     pub app_version: String,
     pub config: AppConfig,
     pub devices: DeviceSnapshot,
+    pub mywhoosh: MyWhooshSnapshot,
     pub telemetry: TelemetrySnapshot,
     pub recording: RecordingSnapshot,
     pub logs: Vec<String>,
@@ -102,6 +120,7 @@ struct InternalState {
     ble_controller_state: String,
     ble_controller_name: Option<String>,
     ble_controller_error: Option<String>,
+    mywhoosh: MyWhooshSessionState,
     // Telemetria e Física (peso/vento/crr/inclinação recebidos do app ou configurados)
     power_watts: u16,
     raw_power_watts: u16,
@@ -172,6 +191,10 @@ impl InternalState {
             ble_controller_state: "idle".into(),
             ble_controller_name: None,
             ble_controller_error: None,
+            mywhoosh: MyWhooshSessionState {
+                obc_advertised_name: String::new(),
+                ..Default::default()
+            },
             power_watts: 0,
             raw_power_watts: 0,
             cadence_rpm: 0,
@@ -488,17 +511,26 @@ impl InternalState {
                 if let Some(name) = device_name {
                     self.push_log(format!("Controle BLE conectado: {}", name));
                 }
-                if !self.connected_dircon_clients.is_empty() {
+                if self.config.platform_mode == PlatformMode::Zwift
+                    && !self.connected_dircon_clients.is_empty()
+                {
                     self.push_log(
                         "Aviso: controle BLE preso no ZwiftANT enquanto o Zwift está conectado — o Zwift não conseguirá parear este controle.",
                     );
                 }
             }
             "idle" => {
+                self.mywhoosh.on_controller_disconnected();
                 if let Some(err) = error {
                     self.push_log(format!("Controle BLE: {}", err));
                 } else if prev_state != "idle" {
-                    self.push_log("Controle BLE desconectado — Bluetooth liberado para o Zwift.");
+                    if self.config.platform_mode == PlatformMode::Zwift {
+                        self.push_log(
+                            "Controle BLE desconectado — Bluetooth liberado para o Zwift.",
+                        );
+                    } else {
+                        self.push_log("Controle BLE desconectado.");
+                    }
                 }
             }
             _ => {}
@@ -520,6 +552,16 @@ impl InternalState {
     }
 
     fn recompute_physics(&mut self) -> TrainerResistanceCommand {
+        // No modo MyWhoosh + MyShift, o próprio MyWhoosh aplica as marchas virtuais
+        // antes de enviar a simulação FTMS: mantemos o offset interno neutro para evitar dupla marcha.
+        let myshift_passthrough = self.config.platform_mode == PlatformMode::Mywhoosh
+            && self.config.mywhoosh_shift_mode == MyWhooshShiftMode::Myshift;
+        let (input_gear_ratio, input_gear_factor) = if myshift_passthrough {
+            (NEUTRAL_PHYSICAL_RATIO, 1.0)
+        } else {
+            (self.zwift_gear_ratio, self.config.gear_factor)
+        };
+
         let out = compute_trainer_target(&PhysicsInput {
             zwift_grade_pct: self.zwift_grade_pct,
             wind_mps: self.wind_mps,
@@ -527,8 +569,8 @@ impl InternalState {
             cwa: self.cwa,
             rider_weight_kg: self.rider_weight_kg,
             bike_weight_kg: self.bike_weight_kg,
-            zwift_gear_ratio: self.zwift_gear_ratio,
-            gear_factor: self.config.gear_factor,
+            zwift_gear_ratio: input_gear_ratio,
+            gear_factor: input_gear_factor,
             cadence_rpm: self.cadence_rpm as f64,
             smoothed_cadence_rpm: self.smoothed_cadence_rpm,
             control_mode: self.config.control_mode,
@@ -579,6 +621,11 @@ impl InternalState {
                 ble_controller_name: self.ble_controller_name.clone(),
                 ble_controller_error: self.ble_controller_error.clone(),
             },
+            mywhoosh: self.mywhoosh.snapshot(
+                self.config.platform_mode == PlatformMode::Mywhoosh
+                    && self.mywhoosh.dircon_ftms_active
+                    && !self.connected_dircon_clients.is_empty(),
+            ),
             telemetry: TelemetrySnapshot {
                 power_watts: self.power_watts,
                 cadence_rpm: self.cadence_rpm,
@@ -617,23 +664,43 @@ pub struct Bridge {
     hrm_enabled_flag: Arc<AtomicBool>,
     ble_cmd_tx: mpsc::UnboundedSender<BleShifterCommand>,
     ui_tx: broadcast::Sender<UiStateSnapshot>,
-    _dircon_guard: Arc<crate::dircon::DirConHandle>,
+    active_engine: Arc<Mutex<ActiveEngineHandles>>,
+    dircon_ev_tx: mpsc::UnboundedSender<DirConEvent>,
+    dircon_tel_tx: broadcast::Sender<TelemetryFrame>,
+    obc_ev_tx: mpsc::UnboundedSender<ObcEvent>,
+    obc_out_tx: broadcast::Sender<ObcOutboundFrame>,
+    obc_status: Arc<RwLock<ObcDeviceStatus>>,
+    enable_mdns: bool,
 }
 
 impl Bridge {
     pub async fn start(config: AppConfig) -> anyhow::Result<Self> {
+        Self::start_with_mdns(config, true).await
+    }
+
+    pub(crate) async fn start_with_mdns(
+        mut config: AppConfig,
+        enable_mdns: bool,
+    ) -> anyhow::Result<Self> {
+        config.sanitize();
         let (dircon_ev_tx, mut dircon_ev_rx) = mpsc::unbounded_channel::<DirConEvent>();
         let (dircon_tel_tx, _) = broadcast::channel::<TelemetryFrame>(32);
+        let (obc_ev_tx, mut obc_ev_rx) = mpsc::unbounded_channel::<ObcEvent>();
+        let (obc_out_tx, _) = broadcast::channel::<ObcOutboundFrame>(64);
+        let obc_status = Arc::new(RwLock::new(ObcDeviceStatus::default()));
         let (ant_ev_tx, mut ant_ev_rx) = mpsc::unbounded_channel::<AntEvent>();
         let (ble_cmd_tx, ble_cmd_rx) = mpsc::unbounded_channel::<BleShifterCommand>();
         let (ble_ev_tx, mut ble_ev_rx) = mpsc::unbounded_channel::<BleShifterEvent>();
         let (ui_tx, _) = broadcast::channel::<UiStateSnapshot>(32);
 
-        let dircon_handle = start_dircon_server(
-            config.advertised_name.clone(),
-            dircon_ev_tx,
+        let (engine_handles, engine_info) = engines::start_engine(
+            &config,
+            dircon_ev_tx.clone(),
             dircon_tel_tx.clone(),
-            true,
+            obc_ev_tx.clone(),
+            obc_out_tx.clone(),
+            Arc::clone(&obc_status),
+            enable_mdns,
         )
         .await?;
 
@@ -641,7 +708,13 @@ impl Bridge {
         let rescan_flag = Arc::new(AtomicBool::new(false));
         let hrm_enabled_flag = Arc::new(AtomicBool::new(config.hrm_enabled));
 
-        let mut initial = InternalState::new(config.clone(), dircon_handle.advertised_name.clone());
+        let mut initial = InternalState::new(
+            config.clone(),
+            engine_info.advertised_dircon_name.clone(),
+        );
+        initial.mywhoosh.obc_advertised_name = engine_info.obc_advertised_name;
+        initial.mywhoosh.obc_port = engine_info.obc_port;
+        initial.mywhoosh.dircon_ftms_active = engine_info.dircon_ftms_active;
         let initial_cmd = initial.recompute_physics();
         // Inicia gravação automática de 1 arquivo de log por abertura do aplicativo
         match initial.recorder.start(
@@ -664,13 +737,11 @@ impl Bridge {
                 ));
             }
         }
-        initial.push_log(format!(
-            "Ponte Zwift ativa automaticamente como '{}' — abra o Zwift e pareie via rede/Wi-Fi.",
-            dircon_handle.advertised_name
-        ));
+        initial.push_log(engine_info.startup_log);
 
         let (ant_cmd_tx, ant_cmd_rx) = watch::channel(initial_cmd);
         let state = Arc::new(RwLock::new(initial));
+        let active_engine = Arc::new(Mutex::new(engine_handles));
 
         // Inicia worker ANT+ USB (Canal 0 FE-C + Canal 1 HRM em thread dedicada)
         spawn_ant_worker(
@@ -686,11 +757,13 @@ impl Bridge {
         // Inicia task BLE opcional para Zwift Play / Click
         spawn_ble_shifter_task(ble_cmd_rx, ble_ev_tx);
 
-        // Task central de eventos (ANT+ <-> DirCon <-> BLE <-> UI)
+        // Task central de eventos (ANT+ <-> DirCon <-> OpenBikeControl <-> BLE <-> UI)
         let state_loop = Arc::clone(&state);
         let ant_cmd_loop = ant_cmd_tx.clone();
         let ui_tx_loop = ui_tx.clone();
         let dircon_tel_loop = dircon_tel_tx.clone();
+        let obc_out_loop = obc_out_tx.clone();
+        let obc_status_loop = Arc::clone(&obc_status);
 
         tokio::spawn(async move {
             let mut ui_tick = tokio::time::interval(std::time::Duration::from_millis(250));
@@ -846,6 +919,9 @@ impl Bridge {
                                 }
                             }
                             DirConEvent::ZwiftHandshakeCompleted { client_id } => {
+                                if s.config.platform_mode != PlatformMode::Zwift {
+                                    continue;
+                                }
                                 s.active_vs_client = Some(client_id);
                                 s.zwift_virtual_shifting_active = true;
                                 s.ftms_basic_override_pct = None;
@@ -858,6 +934,9 @@ impl Bridge {
                                 }
                             }
                             DirConEvent::ZwiftCommand { client_id, cmd } => {
+                                if s.config.platform_mode != PlatformMode::Zwift {
+                                    continue;
+                                }
                                 // Se outro cliente mais antigo mandar comando após novo handshake, ignora
                                 if let Some(active_id) = s.active_vs_client
                                     && active_id != client_id && s.connected_dircon_clients.contains(&active_id) {
@@ -946,14 +1025,99 @@ impl Bridge {
                         }
                     }
 
+                    Some(ev) = obc_ev_rx.recv() => {
+                        let mut s = state_loop.write().await;
+                        if s.config.platform_mode != PlatformMode::Mywhoosh {
+                            continue;
+                        }
+                        match ev {
+                            ObcEvent::ClientConnected { client_id, addr } => {
+                                s.mywhoosh.connected_obc_clients.insert(client_id);
+                                s.push_log(format!(
+                                    "MyWhoosh/OpenBikeControl conectado ({})",
+                                    addr.ip()
+                                ));
+                            }
+                            ObcEvent::ClientDisconnected { client_id } => {
+                                s.mywhoosh.connected_obc_clients.remove(&client_id);
+                                if s.mywhoosh.connected_obc_clients.is_empty() {
+                                    s.mywhoosh.app_info = None;
+                                    s.mywhoosh.last_action = None;
+                                    s.push_log("MyWhoosh/OpenBikeControl desconectado");
+                                }
+                            }
+                            ObcEvent::AppInfoReceived { info, .. } => {
+                                s.mywhoosh.app_info = Some(info);
+                                if let Some(label) = s.mywhoosh.app_display_name() {
+                                    s.push_log(format!("OpenBikeControl app identificado: {}", label));
+                                }
+                            }
+                            ObcEvent::HapticFeedback { haptic, .. } => {
+                                debug!("OpenBikeControl haptic recebido: {:?}", haptic);
+                                continue;
+                            }
+                        }
+                        let _ = ui_tx_loop.send(s.snapshot());
+                    }
+
                     Some(ev) = ble_ev_rx.recv() => {
                         let mut s = state_loop.write().await;
                         match ev {
                             BleShifterEvent::Status { state: st, device_name, error } => {
+                                let connected_now = st == "connected";
                                 s.apply_ble_status(st, device_name, error);
+                                let new_status = ObcDeviceStatus {
+                                    battery_pct: s.mywhoosh.controller_battery_pct,
+                                    connected: connected_now,
+                                };
+                                *obc_status_loop.write().await = new_status;
+                                if s.config.platform_mode == PlatformMode::Mywhoosh {
+                                    let _ = obc_out_loop.send(ObcOutboundFrame(
+                                        encode_device_status(new_status).to_vec(),
+                                    ));
+                                }
+                            }
+                            BleShifterEvent::BatteryLevel(pct) => {
+                                s.mywhoosh.controller_battery_pct = Some(pct);
+                                let new_status = ObcDeviceStatus {
+                                    battery_pct: Some(pct),
+                                    connected: s.ble_controller_state == "connected",
+                                };
+                                *obc_status_loop.write().await = new_status;
+                                if s.config.platform_mode == PlatformMode::Mywhoosh {
+                                    let _ = obc_out_loop.send(ObcOutboundFrame(
+                                        encode_device_status(new_status).to_vec(),
+                                    ));
+                                }
+                            }
+                            BleShifterEvent::ControllerState(ctrl_state) => {
+                                s.mywhoosh.controller_state = ctrl_state;
+                                if s.config.platform_mode != PlatformMode::Mywhoosh {
+                                    continue;
+                                }
+                                let shift_mode = s.config.mywhoosh_shift_mode;
+                                let mapped = s.mywhoosh.mapper.map(ctrl_state, shift_mode);
+                                if let Some(frame) = encode_button_state(&mapped.obc_updates) {
+                                    let _ = obc_out_loop.send(ObcOutboundFrame(frame));
+                                }
+                                if mapped.local_shift_delta != 0
+                                    && s.apply_ble_shift(mapped.local_shift_delta)
+                                {
+                                    s.mark_urgent_tx();
+                                    let new_cmd = s.recompute_physics();
+                                    let _ = ant_cmd_loop.send(new_cmd);
+                                    let gear_now = s.virtual_gear;
+                                    let arrow = if mapped.local_shift_delta > 0 { "↑" } else { "↓" };
+                                    s.push_log(format!("BLE {} Marcha local {}", arrow, gear_now));
+                                }
+                                if let Some(label) = mapped.action_label {
+                                    s.mywhoosh.last_action = Some(label);
+                                }
                             }
                             BleShifterEvent::ShiftUp => {
-                                if s.apply_ble_shift(1) {
+                                if s.config.platform_mode == PlatformMode::Zwift
+                                    && s.apply_ble_shift(1)
+                                {
                                     s.mark_urgent_tx();
                                     let new_cmd = s.recompute_physics();
                                     let _ = ant_cmd_loop.send(new_cmd);
@@ -962,17 +1126,15 @@ impl Bridge {
                                 }
                             }
                             BleShifterEvent::ShiftDown => {
-                                if s.apply_ble_shift(-1) {
+                                if s.config.platform_mode == PlatformMode::Zwift
+                                    && s.apply_ble_shift(-1)
+                                {
                                     s.mark_urgent_tx();
                                     let new_cmd = s.recompute_physics();
                                     let _ = ant_cmd_loop.send(new_cmd);
                                     let gear_now = s.virtual_gear;
                                     s.push_log(format!("BLE ↓ Marcha {}", gear_now));
                                 }
-                            }
-                            BleShifterEvent::ControllerState(_)
-                            | BleShifterEvent::BatteryLevel(_) => {
-                                continue;
                             }
                         }
                         let _ = ui_tx_loop.send(s.snapshot());
@@ -1016,7 +1178,13 @@ impl Bridge {
             hrm_enabled_flag,
             ble_cmd_tx,
             ui_tx,
-            _dircon_guard: Arc::new(dircon_handle),
+            active_engine,
+            dircon_ev_tx,
+            dircon_tel_tx,
+            obc_ev_tx,
+            obc_out_tx,
+            obc_status,
+            enable_mdns,
         })
     }
 
@@ -1164,6 +1332,10 @@ impl Bridge {
 
     pub async fn shutdown_on_exit(&self) {
         self.stop_recording_on_exit().await;
+        {
+            let mut engine = self.active_engine.lock().await;
+            engine.stop();
+        }
         let (done_tx, done_rx) = oneshot::channel();
         if self
             .ble_cmd_tx
@@ -1172,6 +1344,169 @@ impl Bridge {
         {
             let _ = tokio::time::timeout(std::time::Duration::from_secs(3), done_rx).await;
         }
+    }
+
+    /// Alterna o motor de plataforma ativo em runtime (`Zwift` ↔ `MyWhoosh`) sem
+    /// derrubar o dongle ANT+ USB nem o log de sessão.
+    pub async fn switch_platform(&self, target: PlatformMode) -> UiStateSnapshot {
+        let mut engine_guard = self.active_engine.lock().await;
+
+        let current_mode = self.state.read().await.config.platform_mode;
+        if current_mode == target {
+            return self.snapshot().await;
+        }
+
+        // 1. Encerra handles de rede/mDNS do motor anterior
+        engine_guard.stop();
+
+        // 2. Reseta estado transitório de rede/pista e salva novo modo
+        let cfg_clone = {
+            let mut s = self.state.write().await;
+            s.connected_dircon_clients.clear();
+            s.on_training_app_disconnected();
+            s.mywhoosh.reset_network_session();
+            s.config.platform_mode = target;
+            s.config.save();
+            s.mark_urgent_tx();
+            let reset_cmd = s.recompute_physics();
+            let _ = self.ant_cmd_tx.send(reset_cmd);
+            s.config.clone()
+        };
+
+        // 3. Sobe o novo motor isolado
+        match engines::start_engine(
+            &cfg_clone,
+            self.dircon_ev_tx.clone(),
+            self.dircon_tel_tx.clone(),
+            self.obc_ev_tx.clone(),
+            self.obc_out_tx.clone(),
+            Arc::clone(&self.obc_status),
+            self.enable_mdns,
+        )
+        .await
+        {
+            Ok((new_handles, info)) => {
+                *engine_guard = new_handles;
+                let mut s = self.state.write().await;
+                s.zwift_advertised_name = info.advertised_dircon_name;
+                s.mywhoosh.obc_advertised_name = info.obc_advertised_name;
+                s.mywhoosh.obc_port = info.obc_port;
+                s.mywhoosh.dircon_ftms_active = info.dircon_ftms_active;
+                s.push_log(info.startup_log);
+                let snap = s.snapshot();
+                let _ = self.ui_tx.send(snap.clone());
+                snap
+            }
+            Err(err) => {
+                warn!("Falha ao iniciar motor {:?}: {}", target, err);
+                let mut s = self.state.write().await;
+                s.push_log(format!("Erro ao trocar para {:?}: {}", target, err));
+                let snap = s.snapshot();
+                let _ = self.ui_tx.send(snap.clone());
+                snap
+            }
+        }
+    }
+
+    /// Atualiza configurações específicas do motor MyWhoosh em tempo real.
+    pub async fn update_mywhoosh_settings(&self, upd: MyWhooshSettingsUpdate) -> UiStateSnapshot {
+        let mut engine_guard = self.active_engine.lock().await;
+
+        let (restart_mywhoosh_net, shift_mode_changed, cfg_clone, obc_release_frame) = {
+            let mut s = self.state.write().await;
+            let prev_shift = s.config.mywhoosh_shift_mode;
+            let prev_dircon = s.config.mywhoosh_dircon_enabled;
+            let prev_obc_name = s.config.mywhoosh_obc_name.clone();
+
+            if let Some(sm) = upd.shift_mode {
+                s.config.mywhoosh_shift_mode = sm;
+            }
+            if let Some(de) = upd.dircon_enabled {
+                s.config.mywhoosh_dircon_enabled = de;
+            }
+            if let Some(name) = upd.obc_name {
+                s.config.mywhoosh_obc_name = sanitize_obc_name(&name);
+            }
+            s.config.sanitize();
+            s.config.save();
+
+            let shift_changed = s.config.mywhoosh_shift_mode != prev_shift;
+            let net_changed = s.config.mywhoosh_dircon_enabled != prev_dircon
+                || s.config.mywhoosh_obc_name != prev_obc_name;
+
+            let release_frame = if shift_changed && s.config.platform_mode == PlatformMode::Mywhoosh
+            {
+                let ctrl = s.mywhoosh.controller_state;
+                let sm = s.config.mywhoosh_shift_mode;
+                let mapped = s.mywhoosh.mapper.map(ctrl, sm);
+                s.mark_urgent_tx();
+                let cmd = s.recompute_physics();
+                let _ = self.ant_cmd_tx.send(cmd);
+                let label = match sm {
+                    MyWhooshShiftMode::Myshift => "MyShift (MyWhoosh — offset local neutro)",
+                    MyWhooshShiftMode::LocalGears => "Marchas Locais (24v ZwiftANT)",
+                };
+                s.push_log(format!("MyWhoosh modo de marcha alterado para {}", label));
+                encode_button_state(&mapped.obc_updates)
+            } else {
+                None
+            };
+
+            (
+                net_changed && s.config.platform_mode == PlatformMode::Mywhoosh,
+                shift_changed,
+                s.config.clone(),
+                release_frame,
+            )
+        };
+
+        if let Some(frame) = obc_release_frame {
+            let _ = self.obc_out_tx.send(ObcOutboundFrame(frame));
+        }
+
+        if restart_mywhoosh_net {
+            engine_guard.stop();
+            {
+                let mut s = self.state.write().await;
+                s.connected_dircon_clients.clear();
+                s.on_training_app_disconnected();
+                s.mywhoosh.reset_network_session();
+            }
+            match engines::start_engine(
+                &cfg_clone,
+                self.dircon_ev_tx.clone(),
+                self.dircon_tel_tx.clone(),
+                self.obc_ev_tx.clone(),
+                self.obc_out_tx.clone(),
+                Arc::clone(&self.obc_status),
+                self.enable_mdns,
+            )
+            .await
+            {
+                Ok((new_handles, info)) => {
+                    *engine_guard = new_handles;
+                    let mut s = self.state.write().await;
+                    s.zwift_advertised_name = info.advertised_dircon_name;
+                    s.mywhoosh.obc_advertised_name = info.obc_advertised_name;
+                    s.mywhoosh.obc_port = info.obc_port;
+                    s.mywhoosh.dircon_ftms_active = info.dircon_ftms_active;
+                    s.push_log(info.startup_log);
+                }
+                Err(err) => {
+                    warn!("Falha ao reiniciar motor MyWhoosh: {}", err);
+                    let mut s = self.state.write().await;
+                    s.push_log(format!("Erro ao atualizar rede MyWhoosh: {}", err));
+                }
+            }
+        } else if !shift_mode_changed {
+            // Apenas atualizou nome/toggle enquanto estava no modo Zwift
+            let mut s = self.state.write().await;
+            s.mywhoosh.obc_advertised_name = cfg_clone.mywhoosh_obc_name;
+        }
+
+        let snap = self.snapshot().await;
+        let _ = self.ui_tx.send(snap.clone());
+        snap
     }
 
     pub async fn set_control_mode(&self, mode: ControlMode) -> UiStateSnapshot {
@@ -1517,5 +1852,110 @@ mod tests {
         });
         assert_eq!(s.config.min_grade_pct, 0.0);
         assert!(!s.config.min_grade_pct.is_sign_negative());
+    }
+
+    #[test]
+    fn mywhoosh_myshift_mode_prevents_double_shifting_and_local_gears_reapplies_offset() {
+        let mut s = make_state(false, 75.0, 9.0);
+        s.config.platform_mode = PlatformMode::Mywhoosh;
+        s.config.mywhoosh_shift_mode = MyWhooshShiftMode::Myshift;
+        s.config.gear_factor = 1.40;
+        s.zwift_gear_ratio = ratio_from_gear_index(20);
+        assert!(s.apply_ftms_simulation(0.0, 6.0, 0.004, 0.51));
+
+        // Em MyShift: offset de marcha local deve permanecer rigorosamente 0% (passthrough)
+        let cmd_myshift = s.recompute_physics();
+        assert_eq!(s.gear_grade_offset_pct, 0.0);
+        assert!((cmd_myshift.grade_pct - 6.0).abs() < 0.05);
+
+        // Em LocalGears: volta a aplicar a marcha virtual local + gear_factor
+        s.config.mywhoosh_shift_mode = MyWhooshShiftMode::LocalGears;
+        let cmd_local = s.recompute_physics();
+        assert!(s.gear_grade_offset_pct > 1.0);
+        assert!(cmd_local.grade_pct > cmd_myshift.grade_pct + 1.0);
+    }
+
+    #[test]
+    fn mywhoosh_mode_does_not_warn_about_ble_blocking_zwift() {
+        let mut s = make_state(false, 75.0, 9.0);
+        s.config.platform_mode = PlatformMode::Mywhoosh;
+        s.connected_dircon_clients.insert(1);
+
+        s.apply_ble_status("connected".into(), Some("Zwift Play".into()), None);
+        assert!(
+            !s.logs
+                .iter()
+                .any(|l| l.contains("não conseguirá parear")),
+            "No modo MyWhoosh, parear BLE no app não deve gerar aviso de bloqueio do Zwift"
+        );
+
+        // No modo Zwift, o aviso continua ativo
+        let mut z = make_state(false, 75.0, 9.0);
+        z.config.platform_mode = PlatformMode::Zwift;
+        z.connected_dircon_clients.insert(1);
+        z.apply_ble_status("connected".into(), Some("Zwift Play".into()), None);
+        assert!(z.logs.iter().any(|l| l.contains("não conseguirá parear")));
+    }
+
+    #[tokio::test]
+    async fn engine_switch_between_zwift_and_mywhoosh_starts_and_releases_cleanly() {
+        let (dircon_ev_tx, _dircon_ev_rx) = mpsc::unbounded_channel();
+        let (dircon_tel_tx, _) = broadcast::channel(8);
+        let (obc_ev_tx, _obc_ev_rx) = mpsc::unbounded_channel();
+        let (obc_out_tx, _) = broadcast::channel(8);
+        let obc_status = Arc::new(RwLock::new(ObcDeviceStatus::default()));
+
+        // 1. Sobe motor Zwift (sem mDNS em teste)
+        let mut cfg = AppConfig {
+            platform_mode: PlatformMode::Zwift,
+            ..AppConfig::default()
+        };
+        let (mut active, z_info) = engines::start_engine(
+            &cfg,
+            dircon_ev_tx.clone(),
+            dircon_tel_tx.clone(),
+            obc_ev_tx.clone(),
+            obc_out_tx.clone(),
+            Arc::clone(&obc_status),
+            false,
+        )
+        .await
+        .expect("zwift engine starts");
+        assert_eq!(z_info.obc_port, 0);
+        assert!(!z_info.dircon_ftms_active);
+
+        // 2. Troca para MyWhoosh (OBC + DirCon FTMS)
+        active.stop();
+        cfg.platform_mode = PlatformMode::Mywhoosh;
+        cfg.mywhoosh_dircon_enabled = true;
+        let (mut active_mw, mw_info) = engines::start_engine(
+            &cfg,
+            dircon_ev_tx.clone(),
+            dircon_tel_tx.clone(),
+            obc_ev_tx.clone(),
+            obc_out_tx.clone(),
+            Arc::clone(&obc_status),
+            false,
+        )
+        .await
+        .expect("mywhoosh engine starts");
+        assert!(mw_info.obc_port > 0);
+        assert!(mw_info.dircon_ftms_active);
+
+        // Confirma que a porta TCP do OpenBikeControl aceita conexão
+        let client = tokio::net::TcpStream::connect(("127.0.0.1", mw_info.obc_port))
+            .await
+            .expect("obc tcp reachable");
+        drop(client);
+
+        // 3. Para MyWhoosh e confirma liberação da porta OBC
+        let old_obc_port = mw_info.obc_port;
+        active_mw.stop();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(
+            tokio::net::TcpStream::connect(("127.0.0.1", old_obc_port))
+                .await
+                .is_err()
+        );
     }
 }
