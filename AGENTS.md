@@ -64,7 +64,6 @@ cargo clippy --all-targets -- -D warnings
 node --check web/app.js
 node scripts/build-pages.mjs
 node --check _site/site.js
-node --check _site/app/app.js
 node --check _site/demo/app.js
 node --check _site/demo/demo-sim.js
 ```
@@ -85,8 +84,7 @@ Sempre incluir testes automatizados cobrindo edge cases para qualquer bug corrig
   - `dircon.rs` deve notificar imediatamente `[0x04, 0x00]` ao desconectar/zerar o HRM (e manter 1 Hz enquanto inscrito), pois o socket TCP DirCon permanece aberto pelo rolo.
 - **Log automático por abertura:**
   - `Bridge::start` deve iniciar automaticamente 1 arquivo `.jsonl` único por abertura em `logs/` (com `flush` imediato em eventos e `raw_power` + `hrm_connected` nas amostras), finalizando com `session_end` ao encerrar.
-- **Interface Web hospedada no GitHub Pages (`/app/`):**
-  - O navegador não acessa ANT+ USB nem servidor DirCon TCP/mDNS diretamente — `/app/` comunica-se com o agente local `127.0.0.1:7878`.
-  - Manter CORS estrito (`https://andrelima-arch.github.io` + loopback), `Access-Control-Allow-Private-Network: true` e `Vary: Origin, Access-Control-Request-Private-Network` em `src/web.rs`, além de fallback HTTP e diagnóstico de CORS/offline em `web/app.js`.
+- **Site GitHub Pages e UI embutida:**
+  - O GitHub Pages publica apenas a landing page + prévia simulada (`/demo/`, claramente identificada como simulação sem hardware real). O app real roda localmente via `zwift-ant.exe` (janela desktop WebView2 ou `127.0.0.1:7878` no `--headless`), mantendo CORS/WS restritos a loopback em `src/web.rs`.
 - **Privacidade / higiene do repositório:**
   - Nunca commitar `/target/`, `/dist/`, `/_site/`, `/logs/`, `*.jsonl`, `/zwift-ant.json` ou caminhos pessoais/segredos.

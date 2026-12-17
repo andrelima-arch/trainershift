@@ -17,7 +17,6 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
 const STYLES_CSS: &str = include_str!("../web/styles.css");
 const APP_JS: &str = include_str!("../web/app.js");
 
-const GITHUB_PAGES_ORIGIN: &str = "https://andrelima-arch.github.io";
 const HEADER_AC_ALLOW_PNA: HeaderName =
     HeaderName::from_static("access-control-allow-private-network");
 
@@ -51,13 +50,9 @@ pub fn router(state: WebState) -> Router {
         .layer(middleware::from_fn(cors_middleware))
 }
 
-/// Verifica se o cabeçalho `Origin` pertence ao GitHub Pages oficial do projeto
-/// ou a uma origem local de loopback (`127.0.0.1`, `localhost`, `[::1]`).
+/// Verifica se o cabeçalho `Origin` pertence a uma origem local de loopback
+/// (`127.0.0.1`, `localhost`, `[::1]`).
 pub fn is_allowed_origin(origin: &str) -> bool {
-    if origin == GITHUB_PAGES_ORIGIN {
-        return true;
-    }
-
     let Some(rest) = origin.strip_prefix("http://") else {
         return false;
     };
@@ -445,16 +440,14 @@ mod tests {
 
     #[test]
     fn allowed_origin_validation_is_strict() {
-        assert!(is_allowed_origin("https://andrelima-arch.github.io"));
         assert!(is_allowed_origin("http://127.0.0.1"));
         assert!(is_allowed_origin("http://127.0.0.1:7878"));
         assert!(is_allowed_origin("http://localhost"));
         assert!(is_allowed_origin("http://localhost:8080"));
         assert!(is_allowed_origin("http://[::1]:7878"));
 
+        assert!(!is_allowed_origin("https://andrelima-arch.github.io"));
         assert!(!is_allowed_origin("http://andrelima-arch.github.io"));
-        assert!(!is_allowed_origin("https://andrelima-arch.github.io/"));
-        assert!(!is_allowed_origin("https://andrelima-arch.github.io.evil.com"));
         assert!(!is_allowed_origin("https://evil.example"));
         assert!(!is_allowed_origin("http://127.0.0.1:0"));
         assert!(!is_allowed_origin("http://127.0.0.1:07878"));
@@ -465,17 +458,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cors_preflight_allows_github_pages_with_pna_and_blocks_unknown_origins() {
+    async fn cors_preflight_allows_loopback_and_blocks_external_origins() {
         let addr = spawn_test_cors_server().await;
 
         let allowed_req = format!(
-            "OPTIONS /api/state HTTP/1.1\r\nHost: {addr}\r\nOrigin: https://andrelima-arch.github.io\r\nAccess-Control-Request-Method: POST\r\nAccess-Control-Request-Headers: Content-Type\r\nAccess-Control-Request-Private-Network: true\r\nConnection: close\r\n\r\n"
+            "OPTIONS /api/state HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://127.0.0.1:7878\r\nAccess-Control-Request-Method: POST\r\nAccess-Control-Request-Headers: Content-Type\r\nConnection: close\r\n\r\n"
         );
         let allowed_resp = send_raw_http(addr, &allowed_req).await;
         assert!(allowed_resp.starts_with("HTTP/1.1 204"), "resp={allowed_resp}");
         let lower = allowed_resp.to_ascii_lowercase();
-        assert!(lower.contains("access-control-allow-origin: https://andrelima-arch.github.io"));
-        assert!(lower.contains("access-control-allow-private-network: true"));
+        assert!(lower.contains("access-control-allow-origin: http://127.0.0.1:7878"));
         assert!(lower.contains("access-control-allow-methods: get, post, options"));
         assert!(lower.contains("vary: origin, access-control-request-private-network"));
 
@@ -491,18 +483,18 @@ mod tests {
     async fn cors_get_and_ws_origin_rules_work_as_expected() {
         let addr = spawn_test_cors_server().await;
 
-        let gh_get = send_raw_http(
+        let local_get = send_raw_http(
             addr,
             &format!(
-                "GET /api/state HTTP/1.1\r\nHost: {addr}\r\nOrigin: https://andrelima-arch.github.io\r\nConnection: close\r\n\r\n"
+                "GET /api/state HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://localhost:7878\r\nConnection: close\r\n\r\n"
             ),
         )
         .await;
-        assert!(gh_get.starts_with("HTTP/1.1 200"), "resp={gh_get}");
+        assert!(local_get.starts_with("HTTP/1.1 200"), "resp={local_get}");
         assert!(
-            gh_get
+            local_get
                 .to_ascii_lowercase()
-                .contains("access-control-allow-origin: https://andrelima-arch.github.io")
+                .contains("access-control-allow-origin: http://localhost:7878")
         );
 
         let evil_get = send_raw_http(

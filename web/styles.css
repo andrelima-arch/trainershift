@@ -1859,7 +1859,7 @@ kbd {
 }
 
 /* ==========================================================================
-   AVISO DE ATUALIZAÇÃO & BANNER DE AGENTE LOCAL (MODO HOSPEDADO /app/)
+   AVISO DE ATUALIZAÇÃO (UPDATE BADGE)
    ========================================================================== */
 
 .update-pill {
@@ -1888,110 +1888,6 @@ kbd {
   border-radius: 50%;
   background: #ffffff;
   box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.28);
-}
-
-.hosted-banner {
-  padding: 13px 18px;
-  gap: 10px;
-  border-radius: 22px;
-}
-
-.hosted-banner.is-connected {
-  padding: 9px 16px;
-}
-
-.hosted-banner-main {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  flex-wrap: wrap;
-}
-
-.hosted-banner-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  flex: 1 1 360px;
-}
-
-.hosted-title-row {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  flex-wrap: wrap;
-  font-size: 0.86rem;
-  color: var(--text-strong);
-}
-
-.hosted-endpoint-chip {
-  padding: 3px 10px;
-  font-size: 0.72rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.hosted-banner-desc {
-  font-size: 0.77rem;
-  line-height: 1.45;
-  color: var(--text-muted);
-}
-
-.hosted-banner.is-connected .hosted-banner-desc {
-  display: none;
-}
-
-.hosted-port-form {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.hosted-port-well {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 6px 10px;
-  border-radius: 13px;
-  font-size: 0.78rem;
-  color: var(--text-muted);
-}
-
-.hosted-port-prefix {
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.hosted-port-well input {
-  width: 64px;
-  border: none;
-  background: transparent;
-  color: var(--text-strong);
-  font-family: inherit;
-  font-size: 0.82rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  outline: none;
-  user-select: text;
-}
-
-.hosted-banner-links {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.hosted-banner.is-connected .hosted-banner-links {
-  display: none;
-}
-
-.hosted-link-btn {
-  text-decoration: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
 }
 
 /* ==========================================================================

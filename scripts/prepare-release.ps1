@@ -95,13 +95,19 @@ try {
         "`${1}$tag`${2}",
         1
     )
+    $siteHtml = [regex]::Replace(
+        $siteHtml,
+        'releases/download/v[^/]+/zwift-ant-v[^"]+-windows-x64\.zip',
+        "releases/download/$tag/zwift-ant-$tag-windows-x64.zip",
+        1
+    )
     [System.IO.File]::WriteAllText($siteHtmlPath, $siteHtml, $utf8NoBom)
 
     # 5. Validar build do GitHub Pages e sintaxe JS
     Write-Host "==> Validando build do GitHub Pages e sintaxe JS..." -ForegroundColor Cyan
     & node scripts/build-pages.mjs
     if ($LASTEXITCODE -ne 0) { throw "scripts/build-pages.mjs falhou." }
-    foreach ($jsFile in @("_site/site.js", "_site/app/app.js", "_site/demo/app.js", "_site/demo/demo-sim.js")) {
+    foreach ($jsFile in @("_site/site.js", "_site/demo/app.js", "_site/demo/demo-sim.js")) {
         & node --check $jsFile
         if ($LASTEXITCODE -ne 0) { throw "node --check falhou em $jsFile." }
     }

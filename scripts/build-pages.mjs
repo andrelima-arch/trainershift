@@ -52,22 +52,8 @@ if (!versionData.version || !versionData.tag) {
 // 3. Copy docs/images -> _site/images
 copyDir(path.join(ROOT, "docs", "images"), path.join(OUT, "images"));
 
-// 4. Build _site/app/ from web/ (single source of truth)
+// 4. Build _site/demo/ from web/ + site/demo/ (single source of truth)
 const webIndexRaw = fs.readFileSync(path.join(ROOT, "web", "index.html"), "utf8");
-const appIndexHtml = assertReplace(
-  webIndexRaw,
-  "</head>",
-  '  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />\n</head>',
-  "_site/app/index.html"
-);
-
-ensureDir(path.join(OUT, "app"));
-fs.writeFileSync(path.join(OUT, "app", "index.html"), appIndexHtml, "utf8");
-copyFile(path.join(ROOT, "web", "styles.css"), path.join(OUT, "app", "styles.css"));
-copyFile(path.join(ROOT, "web", "app.js"), path.join(OUT, "app", "app.js"));
-copyFile(path.join(ROOT, "site", "favicon.svg"), path.join(OUT, "app", "favicon.svg"));
-
-// 5. Build _site/demo/ from web/ + site/demo/
 let demoIndexHtml = assertReplace(
   webIndexRaw,
   "</head>",
@@ -118,4 +104,4 @@ for (const img of expectedImages) {
   }
 }
 
-console.log(`Built GitHub Pages artifact in ${OUT} (${expectedImages.length} images, /app/, /demo/, version ${versionData.tag}).`);
+console.log(`Built GitHub Pages artifact in ${OUT} (${expectedImages.length} images, /demo/, version ${versionData.tag}).`);

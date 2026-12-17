@@ -638,7 +638,14 @@ main {
 }
 
 .mode-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
   padding-top: 6px;
+}
+
+.preview-card {
+  max-width: 780px;
 }
 
 /* ==========================================================================
