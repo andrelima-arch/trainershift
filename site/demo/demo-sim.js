@@ -131,6 +131,10 @@
 
   const state = {
     config: {
+      platform_mode: "zwift",
+      mywhoosh_shift_mode: "myshift",
+      mywhoosh_dircon_enabled: true,
+      mywhoosh_obc_name: "ZwiftANT Play",
       gear_factor: 1.0,
       control_mode: "simulation_grade",
       simulator_mode: true,
@@ -158,6 +162,38 @@
       ble_controller_state: "idle",
       ble_controller_name: null,
       ble_controller_error: null,
+    },
+    mywhoosh: {
+      obc_advertised_name: "ZwiftANT Play",
+      obc_port: 0,
+      obc_connected: false,
+      obc_app_name: null,
+      obc_last_action: null,
+      dircon_ftms_active: false,
+      dircon_ftms_connected: false,
+      controller_battery_pct: 92,
+      controller_state: {
+        dpad_left: false,
+        dpad_up: false,
+        dpad_right: false,
+        dpad_down: false,
+        button_a: false,
+        button_b: false,
+        button_y: false,
+        button_z: false,
+        shift_up_left: false,
+        shift_down_left: false,
+        shift_up_right: false,
+        shift_down_right: false,
+        powerup_left: false,
+        onoff_left: false,
+        powerup_right: false,
+        onoff_right: false,
+        analog_left: 0,
+        analog_right: 0,
+        analog_aux0: 0,
+        analog_aux1: 0,
+      },
     },
     telemetry: {
       power_watts: 205,
@@ -220,6 +256,8 @@
       const baseCad = 86 + Math.round(4 * Math.sin(tickCount * 0.22) - gearOffset * 3.5);
       tel.cadence_rpm = Math.round(clamp(baseCad, 64, 108));
 
+      const myshiftPassthrough =
+        cfg.platform_mode === "mywhoosh" && cfg.mywhoosh_shift_mode === "myshift";
       const out = computeTrainerTarget({
         zwift_grade_pct: tel.zwift_grade_pct,
         wind_mps: 0.0,
@@ -227,8 +265,8 @@
         cwa: 0.51,
         rider_weight_kg: tel.rider_weight_kg,
         bike_weight_kg: tel.bike_weight_kg,
-        zwift_gear_ratio: tel.zwift_gear_ratio,
-        gear_factor: cfg.gear_factor,
+        zwift_gear_ratio: myshiftPassthrough ? NEUTRAL_PHYSICAL_RATIO : tel.zwift_gear_ratio,
+        gear_factor: myshiftPassthrough ? 1.0 : cfg.gear_factor,
         cadence_rpm: tel.cadence_rpm,
         smoothed_cadence_rpm: tel.cadence_rpm,
         min_trainer_grade_pct: cfg.min_grade_pct,
@@ -262,6 +300,8 @@
       tel.power_watts = 0;
       tel.speed_kmh = 0;
       tel.heart_rate_bpm = cfg.hrm_enabled ? 68 : 0;
+      const myshiftPassthrough =
+        cfg.platform_mode === "mywhoosh" && cfg.mywhoosh_shift_mode === "myshift";
       const out = computeTrainerTarget({
         zwift_grade_pct: tel.zwift_grade_pct,
         wind_mps: 0.0,
@@ -269,8 +309,8 @@
         cwa: 0.51,
         rider_weight_kg: tel.rider_weight_kg,
         bike_weight_kg: tel.bike_weight_kg,
-        zwift_gear_ratio: tel.zwift_gear_ratio,
-        gear_factor: cfg.gear_factor,
+        zwift_gear_ratio: myshiftPassthrough ? NEUTRAL_PHYSICAL_RATIO : tel.zwift_gear_ratio,
+        gear_factor: myshiftPassthrough ? 1.0 : cfg.gear_factor,
         cadence_rpm: 0,
         smoothed_cadence_rpm: 70,
         min_trainer_grade_pct: cfg.min_grade_pct,
@@ -298,9 +338,10 @@
   function cloneSnapshot() {
     return JSON.parse(
       JSON.stringify({
-        app_version: "0.2.0-demo",
+        app_version: "0.2.1-demo",
         config: state.config,
         devices: state.devices,
+        mywhoosh: state.mywhoosh,
         telemetry: state.telemetry,
         recording: state.recording,
         logs: state.logs,
@@ -459,6 +500,48 @@
         state.devices.ble_controller_state = "idle";
         state.devices.ble_controller_name = null;
         pushLog("INFO", "Demo BLE controller disconnected.");
+        break;
+      }
+      case "/api/platform": {
+        const nextMode = body.mode === "mywhoosh" ? "mywhoosh" : "zwift";
+        cfg.platform_mode = nextMode;
+        if (nextMode === "mywhoosh") {
+          state.mywhoosh.obc_port = 51789;
+          state.mywhoosh.obc_connected = true;
+          state.mywhoosh.obc_app_name = "MyWhoosh 5.7 (Demo)";
+          state.mywhoosh.dircon_ftms_active = cfg.mywhoosh_dircon_enabled;
+          state.mywhoosh.dircon_ftms_connected = cfg.mywhoosh_dircon_enabled;
+          pushLog("INFO", "Demo switched to MyWhoosh engine (OpenBikeControl active).");
+        } else {
+          state.mywhoosh.obc_port = 0;
+          state.mywhoosh.obc_connected = false;
+          state.mywhoosh.obc_app_name = null;
+          state.mywhoosh.dircon_ftms_active = false;
+          state.mywhoosh.dircon_ftms_connected = false;
+          pushLog("INFO", "Demo switched to Zwift engine (DirCon + Virtual Shifting).");
+        }
+        recompute(false);
+        break;
+      }
+      case "/api/mywhoosh/settings": {
+        if (body.shift_mode === "myshift" || body.shift_mode === "local_gears") {
+          cfg.mywhoosh_shift_mode = body.shift_mode;
+        }
+        if (typeof body.dircon_enabled === "boolean") {
+          cfg.mywhoosh_dircon_enabled = body.dircon_enabled;
+          state.mywhoosh.dircon_ftms_active =
+            cfg.platform_mode === "mywhoosh" && cfg.mywhoosh_dircon_enabled;
+          state.mywhoosh.dircon_ftms_connected = state.mywhoosh.dircon_ftms_active;
+        }
+        if (typeof body.obc_name === "string" && body.obc_name.trim()) {
+          cfg.mywhoosh_obc_name = body.obc_name.trim().slice(0, 48);
+          state.mywhoosh.obc_advertised_name = cfg.mywhoosh_obc_name;
+        }
+        recompute(false);
+        pushLog(
+          "INFO",
+          `Demo MyWhoosh settings updated (shift=${cfg.mywhoosh_shift_mode}, dircon=${cfg.mywhoosh_dircon_enabled}).`
+        );
         break;
       }
       default:

@@ -18,8 +18,14 @@
         </div>
         <div class="brand-copy">
           <h1>ZwiftANT</h1>
-          <p data-i18n="brandSubtitle">ANT+ FE-C · Virtual Shifting</p>
+          <p id="brandSubtitle" data-i18n="brandSubtitle">ANT+ FE-C · Virtual Shifting</p>
         </div>
+      </div>
+
+      <!-- SELETOR DE MOTOR (ZWIFT | MYWHOOSH) -->
+      <div class="segmented-well platform-switcher neu-inset" id="platformSwitchGroup" role="group" aria-label="Platform engine" title="Switch active platform engine (Zwift or MyWhoosh)" data-i18n-title="platformSwitchTitle">
+        <button type="button" id="btnPlatformZwift" class="seg-pill platform-pill active" data-platform="zwift">Zwift</button>
+        <button type="button" id="btnPlatformMywhoosh" class="seg-pill platform-pill" data-platform="mywhoosh">MyWhoosh</button>
       </div>
 
       <!-- ABAS ESTILO NEUMÓRFICO -->
@@ -97,8 +103,74 @@
 
     <!-- ABA 1: COCKPIT PRINCIPAL -->
     <main id="viewCockpit" class="cockpit-grid">
+      <!-- CARD MYWHOOSH (OPENBIKECONTROL + MONITOR ZWIFT PLAY) -->
+      <section id="cardMywhoosh" class="neu-card card-mywhoosh hidden">
+        <div class="card-head">
+          <div class="card-title-group">
+            <span class="eyebrow" data-i18n="eyebrowMywhoosh">OpenBikeControl · mDNS/TCP</span>
+            <h2 data-i18n="titleMywhoosh">MyWhoosh &amp; Zwift Play</h2>
+          </div>
+          <span id="mwObcBadge" class="soft-chip">Waiting...</span>
+        </div>
+
+        <div class="mw-status-bar neu-inset">
+          <div class="mw-status-item">
+            <span class="mw-lbl" data-i18n="mwLblService">Service</span>
+            <strong id="mwServiceInfo">ZwiftANT Play</strong>
+          </div>
+          <div class="mw-status-item">
+            <span class="mw-lbl" data-i18n="mwLblLastAction">Last input</span>
+            <strong id="mwLastAction" class="text-accent">--</strong>
+          </div>
+          <div class="mw-status-item">
+            <span class="mw-lbl" data-i18n="mwLblBattery">Battery</span>
+            <strong id="mwBattery">--</strong>
+          </div>
+        </div>
+
+        <div class="mw-pad-section">
+          <span class="micro-label" data-i18n="mwLblLiveMonitor">Zwift Play Live Inputs</span>
+          <div class="mw-pad-grid">
+            <span id="mwBtnShiftDown" class="mw-btn-chip">Shift ↓</span>
+            <span id="mwBtnShiftUp" class="mw-btn-chip">Shift ↑</span>
+            <span id="mwBtnSteerLeft" class="mw-btn-chip">Steer ←</span>
+            <span id="mwBtnSteerRight" class="mw-btn-chip">Steer →</span>
+            <span id="mwBtnBrake" class="mw-btn-chip">Brake</span>
+            <span id="mwBtnDpadUp" class="mw-btn-chip">↑ Up</span>
+            <span id="mwBtnDpadDown" class="mw-btn-chip">↓ Down</span>
+            <span id="mwBtnDpadLeft" class="mw-btn-chip">← Left</span>
+            <span id="mwBtnDpadRight" class="mw-btn-chip">→ Right</span>
+            <span id="mwBtnA" class="mw-btn-chip">A · Select</span>
+            <span id="mwBtnB" class="mw-btn-chip">B · Back</span>
+            <span id="mwBtnY" class="mw-btn-chip">Y · Cam</span>
+            <span id="mwBtnZ" class="mw-btn-chip">Z · Emote</span>
+          </div>
+        </div>
+
+        <div class="mw-controls-row">
+          <div class="mode-block">
+            <span class="micro-label" data-i18n="mwLblShiftMode">Virtual Shifting</span>
+            <div class="segmented-well neu-inset" id="mywhooshShiftGroup" role="group" aria-label="MyWhoosh shifting mode">
+              <button type="button" class="seg-pill active" data-shift-mode="myshift" data-i18n="mwModeMyshift">MyShift (MyWhoosh)</button>
+              <button type="button" class="seg-pill" data-shift-mode="local_gears" data-i18n="mwModeLocal">Local Gears (24v)</button>
+            </div>
+          </div>
+
+          <label class="neu-switch mw-dircon-switch" title="Expose ANT+ FE-C trainer to MyWhoosh via FTMS Direct Connect (without Zwift FC82)" data-i18n-title="mwDirconSwitchTitle">
+            <span class="switch-caption" data-i18n="mwLblDirconFtms">ANT+ Trainer Bridge</span>
+            <input type="checkbox" id="chkMywhooshDircon" checked />
+            <span class="switch-track">
+              <span class="switch-label-on">ON</span>
+              <span class="switch-thumb">
+                <i></i><i></i><i></i>
+              </span>
+            </span>
+          </label>
+        </div>
+      </section>
+
       <!-- CARD 1: MARCHA VIRTUAL COM GAUGE CIRCULAR -->
-      <section class="neu-card card-gear">
+      <section id="cardGear" class="neu-card card-gear">
         <div class="card-head">
           <div class="card-title-group">
             <span class="eyebrow" data-i18n="eyebrowDrivetrain">Virtual Drivetrain</span>
@@ -324,7 +396,7 @@
         <!-- EQUAÇÃO DE INCLINAÇÃO / RESISTÊNCIA -->
         <div class="grade-bar neu-inset">
           <div class="grade-step">
-            <span class="grade-lbl" data-i18n="lblZwiftGrade">Zwift Grade</span>
+            <span id="lblGradeSource" class="grade-lbl" data-i18n="lblZwiftGrade">Zwift Grade</span>
             <strong id="valZwiftGrade">+0.0%</strong>
           </div>
           <span class="grade-op">+</span>
@@ -418,7 +490,7 @@
               </svg>
             </div>
             <div class="device-meta">
-              <div class="device-name" data-i18n="devZwift">Zwift (Wi-Fi / Network)</div>
+              <div id="devNetworkName" class="device-name" data-i18n="devZwift">Zwift (Wi-Fi / Network)</div>
               <div class="device-desc" id="txtZwift">Pair "KICKR CORE 0001" (Wi-Fi/Network)</div>
             </div>
           </div>
@@ -431,7 +503,7 @@
               </svg>
             </div>
             <div class="device-meta">
-              <div class="device-name" data-i18n="devBle">Zwift Play / Click (optional BLE)</div>
+              <div id="devBleName" class="device-name" data-i18n="devBle">Zwift Play / Click (optional BLE)</div>
               <div class="device-desc" id="txtBle">In Zwift, pair in-game · BLE only for other apps</div>
             </div>
             <button id="btnBleToggle" class="soft-action-btn">Connect</button>
