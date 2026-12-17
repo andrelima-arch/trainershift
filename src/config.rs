@@ -14,6 +14,14 @@ const MAX_ADVERTISED_NAME_BYTES: usize = 48;
 /// - colapsa espaços extras e trunca respeitando limite em bytes UTF-8 (<= 48 bytes, bem abaixo do teto de 63 bytes do DNS)
 /// - exige ao menos 1 caractere ASCII alfanumérico (senão volta ao padrão seguro)
 pub fn sanitize_advertised_name(raw: &str) -> String {
+    sanitize_mdns_label(raw, default_trainer_name)
+}
+
+pub fn sanitize_obc_name(raw: &str) -> String {
+    sanitize_mdns_label(raw, default_mywhoosh_obc_name)
+}
+
+fn sanitize_mdns_label(raw: &str, fallback: fn() -> String) -> String {
     let cleaned: String = raw
         .chars()
         .filter(|c| !c.is_control() && *c != '.')
@@ -30,7 +38,7 @@ pub fn sanitize_advertised_name(raw: &str) -> String {
     let out = out.trim().to_string();
 
     if !out.chars().any(|c| c.is_ascii_alphanumeric()) {
-        default_trainer_name()
+        fallback()
     } else {
         out
     }
@@ -38,6 +46,26 @@ pub fn sanitize_advertised_name(raw: &str) -> String {
 
 fn normalize_zero(v: f64) -> f64 {
     if v == 0.0 { 0.0 } else { v }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PlatformMode {
+    /// Motor Zwift: DirCon FTMS + Marcha Virtual nativa (`FC82`)
+    #[default]
+    Zwift,
+    /// Motor MyWhoosh: OpenBikeControl (`_openbikecontrol._tcp`) + DirCon FTMS opcional
+    Mywhoosh,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MyWhooshShiftMode {
+    /// Encaminha Shift Up/Down para o MyShift nativo do MyWhoosh e mantém o offset local neutro.
+    #[default]
+    Myshift,
+    /// Mantém as 24 marchas virtuais locais do ZwiftANT e encaminha apenas direção/freio/menus ao MyWhoosh.
+    LocalGears,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -53,6 +81,18 @@ pub enum ControlMode {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
+    /// Plataforma / motor ativo (Zwift ou MyWhoosh)
+    #[serde(default)]
+    pub platform_mode: PlatformMode,
+    /// Comportamento de troca de marcha no modo MyWhoosh (`myshift` ou `local_gears`)
+    #[serde(default)]
+    pub mywhoosh_shift_mode: MyWhooshShiftMode,
+    /// No modo MyWhoosh, expõe também o rolo ANT+ FE-C via DirCon FTMS puro (sem `FC82`)
+    #[serde(default = "default_true")]
+    pub mywhoosh_dircon_enabled: bool,
+    /// Nome anunciado do controle OpenBikeControl no mDNS (`_openbikecontrol._tcp`)
+    #[serde(default = "default_mywhoosh_obc_name")]
+    pub mywhoosh_obc_name: String,
     /// Multiplicador único de Gear Ratio (ex: 0.75 = mais leve, 1.00 = padrão, 1.25 = mais pesado)
     #[serde(default = "default_gear_factor")]
     pub gear_factor: f64,
@@ -97,6 +137,10 @@ fn default_gear_factor() -> f64 {
 
 fn default_trainer_name() -> String {
     "KICKR CORE 0001".to_string()
+}
+
+fn default_mywhoosh_obc_name() -> String {
+    "ZwiftANT Play".to_string()
 }
 
 fn default_rider_weight_kg() -> f64 {
@@ -155,6 +199,10 @@ pub fn logs_dir() -> PathBuf {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            platform_mode: PlatformMode::default(),
+            mywhoosh_shift_mode: MyWhooshShiftMode::default(),
+            mywhoosh_dircon_enabled: true,
+            mywhoosh_obc_name: default_mywhoosh_obc_name(),
             gear_factor: default_gear_factor(),
             control_mode: ControlMode::default(),
             simulator_mode: false,
@@ -216,6 +264,7 @@ impl AppConfig {
             default_max_grade_pct()
         };
         self.advertised_name = sanitize_advertised_name(&self.advertised_name);
+        self.mywhoosh_obc_name = sanitize_obc_name(&self.mywhoosh_obc_name);
     }
 }
 
@@ -282,5 +331,27 @@ mod tests {
 
         let dev_debug = Path::new("C:/proj/zwift-ant/target/debug/zwift-ant.exe");
         assert_eq!(resolve_data_dir_for_exe(Some(dev_debug)), PathBuf::from("."));
+    }
+
+    #[test]
+    fn legacy_config_json_defaults_to_zwift_and_valid_mywhoosh_fields() {
+        let legacy = r#"{
+            "gear_factor": 1.15,
+            "control_mode": "simulation_grade",
+            "advertised_name": "KICKR CORE 0001"
+        }"#;
+        let mut cfg: AppConfig = serde_json::from_str(legacy).expect("legacy json parses");
+        cfg.sanitize();
+        assert_eq!(cfg.platform_mode, PlatformMode::Zwift);
+        assert_eq!(cfg.mywhoosh_shift_mode, MyWhooshShiftMode::Myshift);
+        assert!(cfg.mywhoosh_dircon_enabled);
+        assert_eq!(cfg.mywhoosh_obc_name, "ZwiftANT Play");
+        assert_eq!(cfg.gear_factor, 1.15);
+    }
+
+    #[test]
+    fn sanitize_obc_name_falls_back_cleanly() {
+        assert_eq!(sanitize_obc_name("   ...  "), "ZwiftANT Play");
+        assert_eq!(sanitize_obc_name("My\0 Play.Bridge"), "My PlayBridge");
     }
 }

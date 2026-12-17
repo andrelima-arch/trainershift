@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{RwLock, broadcast, mpsc, oneshot};
+use tokio::sync::{RwLock, broadcast, mpsc, oneshot, watch};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
@@ -99,8 +99,19 @@ struct GattTable {
     char_map: HashMap<Uuid, CharDef>,
 }
 
+/// Perfil GATT exposto pelo servidor DirCon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DirConProfile {
+    /// Perfil completo do Zwift: inclui serviços proprietários `FC82` / `SVC_ZWIFT_CUSTOM`.
+    #[default]
+    ZwiftVirtualShifting,
+    /// Perfil FTMS padrão (sem `FC82`), usado no modo MyWhoosh para expor o rolo ANT+
+    /// sem anunciar o protocolo proprietário de marcha virtual da Zwift.
+    FtmsOnly,
+}
+
 impl GattTable {
-    fn build(advertised_name: &str) -> Self {
+    fn build(advertised_name: &str, profile: DirConProfile) -> Self {
         let model = advertised_name
             .split_whitespace()
             .take(2)
@@ -112,7 +123,7 @@ impl GattTable {
             model
         };
 
-        let services = vec![
+        let mut services = vec![
             ServiceDef {
                 uuid: SVC_DEVICE_INFO,
                 chars: vec![
@@ -213,7 +224,10 @@ impl GattTable {
                     },
                 ],
             },
-            ServiceDef {
+        ];
+
+        if profile == DirConProfile::ZwiftVirtualShifting {
+            services.push(ServiceDef {
                 uuid: SVC_ZWIFT_FC82,
                 chars: vec![
                     CharDef {
@@ -237,8 +251,8 @@ impl GattTable {
                         read_value: vec![],
                     },
                 ],
-            },
-            ServiceDef {
+            });
+            services.push(ServiceDef {
                 uuid: SVC_ZWIFT_CUSTOM,
                 chars: vec![
                     CharDef {
@@ -262,8 +276,8 @@ impl GattTable {
                         read_value: vec![],
                     },
                 ],
-            },
-        ];
+            });
+        }
 
         let mut char_map = HashMap::new();
         for svc in &services {
@@ -307,18 +321,47 @@ pub struct DirConHandle {
     #[allow(dead_code)]
     pub port: u16,
     pub advertised_name: String,
+    pub profile: DirConProfile,
     _mdns: Option<MdnsAdvertiser>,
     /// Descartar o handle fecha este canal e encerra o laço de `accept` (o listener é
-    /// liberado). Clientes já conectados continuam até desconectarem.
+    /// liberado). Clientes já conectados continuam até desconectarem, salvo se
+    /// `close_clients()` for chamado explicitamente (ex.: troca de plataforma).
     _shutdown: oneshot::Sender<()>,
+    clients_shutdown: watch::Sender<bool>,
 }
 
-/// Inicia o servidor DirCon (TCP + mDNS automático via Bonjour no Windows ou mdns-sd).
+impl DirConHandle {
+    /// Encerra imediatamente todas as conexões TCP DirCon ativas (usado ao trocar de motor).
+    pub fn close_clients(&self) {
+        let _ = self.clients_shutdown.send(true);
+    }
+}
+
+/// Inicia o servidor DirCon no perfil padrão do Zwift (FTMS + Marcha Virtual `FC82`).
 pub async fn start_dircon_server(
     advertised_name: String,
     event_tx: mpsc::UnboundedSender<DirConEvent>,
     telemetry_tx: broadcast::Sender<TelemetryFrame>,
     enable_mdns: bool,
+) -> anyhow::Result<DirConHandle> {
+    start_dircon_server_with_profile(
+        advertised_name,
+        event_tx,
+        telemetry_tx,
+        enable_mdns,
+        DirConProfile::ZwiftVirtualShifting,
+    )
+    .await
+}
+
+/// Inicia o servidor DirCon (TCP + mDNS automático via Bonjour no Windows ou mdns-sd)
+/// com o perfil GATT escolhido (`ZwiftVirtualShifting` ou `FtmsOnly`).
+pub async fn start_dircon_server_with_profile(
+    advertised_name: String,
+    event_tx: mpsc::UnboundedSender<DirConEvent>,
+    telemetry_tx: broadcast::Sender<TelemetryFrame>,
+    enable_mdns: bool,
+    profile: DirConProfile,
 ) -> anyhow::Result<DirConHandle> {
     // Tenta porta padrão 36866; se estiver em uso, escolhe porta livre automaticamente
     let listener = match TcpListener::bind(("0.0.0.0", DIRCON_DEFAULT_PORT)).await {
@@ -326,14 +369,14 @@ pub async fn start_dircon_server(
         Err(_) => TcpListener::bind(("0.0.0.0", 0)).await?,
     };
     let port = listener.local_addr()?.port();
-    let gatt = Arc::new(GattTable::build(&advertised_name));
+    let gatt = Arc::new(GattTable::build(&advertised_name, profile));
 
     let mdns = if enable_mdns {
-        match register_mdns(&advertised_name, port) {
+        match register_mdns(&advertised_name, port, profile) {
             Ok((adv, backend)) => {
                 info!(
-                    "DirCon mDNS ativo ({}): '{}' em _wahoo-fitness-tnp._tcp.local. porta {}",
-                    backend, advertised_name, port
+                    "DirCon mDNS ativo ({}, {:?}): '{}' em _wahoo-fitness-tnp._tcp.local. porta {}",
+                    backend, profile, advertised_name, port
                 );
                 Some(adv)
             }
@@ -351,6 +394,7 @@ pub async fn start_dircon_server(
 
     let next_client_id = Arc::new(AtomicU64::new(1));
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
+    let (clients_shutdown_tx, clients_shutdown_rx) = watch::channel(false);
 
     tokio::spawn(async move {
         loop {
@@ -366,19 +410,21 @@ pub async fn start_dircon_server(
             match accepted {
                 Ok((stream, addr)) => {
                     let client_id = next_client_id.fetch_add(1, Ordering::Relaxed);
-                    info!("Zwift/DirCon #{} conectado de {}", client_id, addr);
+                    info!("DirCon #{} conectado de {}", client_id, addr);
                     let _ = stream.set_nodelay(true);
                     let _ = event_tx.send(DirConEvent::ClientConnected { client_id, addr });
                     let gatt = Arc::clone(&gatt);
                     let ev_tx = event_tx.clone();
                     let tel_rx = telemetry_tx.subscribe();
+                    let c_shutdown_rx = clients_shutdown_rx.clone();
                     tokio::spawn(async move {
                         let _disconnect = ClientDisconnectGuard {
                             client_id,
                             addr,
                             event_tx: ev_tx.clone(),
                         };
-                        handle_client(client_id, stream, addr, gatt, ev_tx, tel_rx).await;
+                        handle_client(client_id, stream, addr, gatt, ev_tx, tel_rx, c_shutdown_rx)
+                            .await;
                     });
                 }
                 Err(e) => {
@@ -392,16 +438,26 @@ pub async fn start_dircon_server(
     Ok(DirConHandle {
         port,
         advertised_name,
+        profile,
         _mdns: mdns,
         _shutdown: shutdown_tx,
+        clients_shutdown: clients_shutdown_tx,
     })
 }
 
-fn register_mdns(instance_name: &str, port: u16) -> anyhow::Result<(MdnsAdvertiser, &'static str)> {
+fn register_mdns(
+    instance_name: &str,
+    port: u16,
+    profile: DirConProfile,
+) -> anyhow::Result<(MdnsAdvertiser, &'static str)> {
+    let uuids = match profile {
+        DirConProfile::ZwiftVirtualShifting => "1826,1818,180D,180A,FC82",
+        DirConProfile::FtmsOnly => "1826,1818,180D,180A",
+    };
     let props = [
         ("serial-number", "ZWANT0001"),
         ("mac-address", "AA-BB-CC-DD-EE-01"),
-        ("ble-service-uuids", "1826,1818,180D,180A,FC82"),
+        ("ble-service-uuids", uuids),
     ];
 
     // No Windows, prioriza o serviço nativo Apple Bonjour (dnssd.dll) usado pelo Zwift
@@ -494,6 +550,19 @@ impl Drop for AbortOnDrop {
     }
 }
 
+async fn wait_for_explicit_close(rx: &mut watch::Receiver<bool>) {
+    if *rx.borrow() {
+        return;
+    }
+    while rx.changed().await.is_ok() {
+        if *rx.borrow() {
+            return;
+        }
+    }
+    // Sender foi descartado sem chamar `close_clients()`: mantém cliente vivo.
+    std::future::pending::<()>().await;
+}
+
 async fn handle_client(
     client_id: u64,
     stream: TcpStream,
@@ -501,6 +570,7 @@ async fn handle_client(
     gatt: Arc<GattTable>,
     event_tx: mpsc::UnboundedSender<DirConEvent>,
     mut telemetry_rx: broadcast::Receiver<TelemetryFrame>,
+    mut clients_shutdown_rx: watch::Receiver<bool>,
 ) {
     let (mut reader, mut writer) = stream.into_split();
     let subscribed = Arc::new(RwLock::new(HashSet::<Uuid>::new()));
@@ -599,6 +669,7 @@ async fn handle_client(
     loop {
         let read_hdr_ok = tokio::select! {
             biased;
+            _ = wait_for_explicit_close(&mut clients_shutdown_rx) => false,
             _ = &mut writer_dead_rx => false,
             res = reader.read_exact(&mut header) => res.is_ok(),
         };
@@ -622,6 +693,7 @@ async fn handle_client(
         if payload_len > 0 {
             let read_body_ok = tokio::select! {
                 biased;
+                _ = wait_for_explicit_close(&mut clients_shutdown_rx) => false,
                 _ = &mut writer_dead_rx => false,
                 res = reader.read_exact(&mut payload) => res.is_ok(),
             };
@@ -1392,5 +1464,22 @@ mod edge_case_tests {
         let mut c = connect().await;
         let v = first_notification(&mut c, CHAR_HR_MEASUREMENT, TelemetryFrame::default()).await;
         assert_eq!(v, vec![0x04, 0x00]);
+    }
+
+    #[test]
+    fn ftms_only_profile_excludes_zwift_services() {
+        let ftms_only = GattTable::build("MyWhoosh Trainer", DirConProfile::FtmsOnly);
+        let uuids: Vec<Uuid> = ftms_only.services.iter().map(|s| s.uuid).collect();
+        assert!(uuids.contains(&SVC_DEVICE_INFO));
+        assert!(uuids.contains(&SVC_CYCLING_POWER));
+        assert!(uuids.contains(&SVC_HEART_RATE));
+        assert!(uuids.contains(&SVC_FTMS));
+        assert!(!uuids.contains(&SVC_ZWIFT_FC82));
+        assert!(!uuids.contains(&SVC_ZWIFT_CUSTOM));
+
+        let zwift = GattTable::build("KICKR CORE 0001", DirConProfile::ZwiftVirtualShifting);
+        let z_uuids: Vec<Uuid> = zwift.services.iter().map(|s| s.uuid).collect();
+        assert!(z_uuids.contains(&SVC_ZWIFT_FC82));
+        assert!(z_uuids.contains(&SVC_ZWIFT_CUSTOM));
     }
 }
