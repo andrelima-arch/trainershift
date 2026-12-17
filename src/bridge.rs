@@ -970,6 +970,10 @@ impl Bridge {
                                     s.push_log(format!("BLE ↓ Marcha {}", gear_now));
                                 }
                             }
+                            BleShifterEvent::ControllerState(_)
+                            | BleShifterEvent::BatteryLevel(_) => {
+                                continue;
+                            }
                         }
                         let _ = ui_tx_loop.send(s.snapshot());
                     }

@@ -11,10 +11,11 @@
 //! Bluetooth imediatamente ao desconectar ou fechar o aplicativo.
 
 use crate::ftms::{CHAR_ZWIFT_ASYNC, CHAR_ZWIFT_SYNC_RX, SVC_ZWIFT_CUSTOM, bt_uuid};
-use crate::zwift_proto::{RIDE_ON, decode_varint};
+use crate::zwift_proto::{RIDE_ON, decode_varint, zigzag_decode};
 use btleplug::api::{Central, Characteristic, Manager as _, Peripheral as _, ScanFilter, WriteType};
 use btleplug::platform::{Manager, Peripheral};
 use futures::StreamExt;
+use serde::Serialize;
 use std::future::Future;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -22,19 +23,170 @@ use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 const SVC_ZWIFT_FC82: Uuid = bt_uuid(0xFC82);
+const CHAR_BATTERY_LEVEL: Uuid = bt_uuid(0x2A19);
 const ZWIFT_MANUFACTURER_ID: u16 = 0x094A;
+
+/// Limiar padrão de ativação dos paddles analógicos (escala típica -100..=100).
+pub const ANALOG_PADDLE_THRESHOLD: i16 = 25;
+/// Limiar de desativação (histerese) para evitar trepidação na borda do paddle.
+pub const ANALOG_PADDLE_RELEASE_THRESHOLD: i16 = 15;
 
 const BLE_OP_TIMEOUT: Duration = Duration::from_secs(2);
 const BLE_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const SESSION_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(4);
 
-#[derive(Debug, Clone)]
+/// Estado completo decodificado de um controle Zwift Play / Ride / Click.
+///
+/// Mantém todos os botões digitais (máscara active-low do pacote `0x23` ou botões
+/// `+`/`-` do Click V1 `0x37`) e os 4 canais analógicos (`field 3` / `0x1A`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct ZwiftControllerState {
+    // D-pad (controle esquerdo)
+    pub dpad_left: bool,
+    pub dpad_up: bool,
+    pub dpad_right: bool,
+    pub dpad_down: bool,
+    // Botões de ação (controle direito)
+    pub button_a: bool,
+    pub button_b: bool,
+    pub button_y: bool,
+    pub button_z: bool,
+    // Trocas de marcha (esquerda / direita)
+    pub shift_up_left: bool,
+    pub shift_down_left: bool,
+    pub shift_up_right: bool,
+    pub shift_down_right: bool,
+    // Botões auxiliares (powerup / energia)
+    pub powerup_left: bool,
+    pub onoff_left: bool,
+    pub powerup_right: bool,
+    pub onoff_right: bool,
+    // Paddles analógicos (Location 0..=3, escala típica -100..=100; 0 = repouso)
+    pub analog_left: i16,
+    pub analog_right: i16,
+    pub analog_aux0: i16,
+    pub analog_aux1: i16,
+}
+
+impl ZwiftControllerState {
+    /// Convenção Zwift: paddles/botões de troca da direita sobem marcha.
+    pub fn shift_up(&self) -> bool {
+        self.shift_up_right || self.shift_down_right
+    }
+
+    /// Convenção Zwift: paddles/botões de troca da esquerda descem marcha.
+    pub fn shift_down(&self) -> bool {
+        self.shift_up_left || self.shift_down_left
+    }
+
+    /// Indica se qualquer botão digital ou paddle acima do limiar está ativo.
+    pub fn any_active(&self) -> bool {
+        self.dpad_left
+            || self.dpad_up
+            || self.dpad_right
+            || self.dpad_down
+            || self.button_a
+            || self.button_b
+            || self.button_y
+            || self.button_z
+            || self.shift_up_left
+            || self.shift_down_left
+            || self.shift_up_right
+            || self.shift_down_right
+            || self.powerup_left
+            || self.onoff_left
+            || self.powerup_right
+            || self.onoff_right
+            || self.analog_left.unsigned_abs() >= ANALOG_PADDLE_THRESHOLD as u16
+            || self.analog_right.unsigned_abs() >= ANALOG_PADDLE_THRESHOLD as u16
+            || self.analog_aux0.unsigned_abs() >= ANALOG_PADDLE_THRESHOLD as u16
+            || self.analog_aux1.unsigned_abs() >= ANALOG_PADDLE_THRESHOLD as u16
+    }
+}
+
+/// Direção lógica de um eixo analógico com histerese (evita oscilação na borda).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AnalogDirection {
+    #[default]
+    Neutral,
+    Positive,
+    Negative,
+}
+
+/// Filtro de histerese para converter valores analógicos (`-100..=100`) em estados estáveis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnalogAxisHysteresis {
+    engage: i16,
+    release: i16,
+    state: AnalogDirection,
+}
+
+impl Default for AnalogAxisHysteresis {
+    fn default() -> Self {
+        Self::new(ANALOG_PADDLE_THRESHOLD, ANALOG_PADDLE_RELEASE_THRESHOLD)
+    }
+}
+
+impl AnalogAxisHysteresis {
+    pub fn new(engage: i16, release: i16) -> Self {
+        let engage = engage.max(1);
+        let release = release.clamp(0, engage);
+        Self {
+            engage,
+            release,
+            state: AnalogDirection::Neutral,
+        }
+    }
+
+    pub fn state(&self) -> AnalogDirection {
+        self.state
+    }
+
+    pub fn update(&mut self, value: i16) -> AnalogDirection {
+        self.state = match self.state {
+            AnalogDirection::Neutral => {
+                if value >= self.engage {
+                    AnalogDirection::Positive
+                } else if value <= -self.engage {
+                    AnalogDirection::Negative
+                } else {
+                    AnalogDirection::Neutral
+                }
+            }
+            AnalogDirection::Positive => {
+                if value <= -self.engage {
+                    AnalogDirection::Negative
+                } else if value < self.release {
+                    AnalogDirection::Neutral
+                } else {
+                    AnalogDirection::Positive
+                }
+            }
+            AnalogDirection::Negative => {
+                if value >= self.engage {
+                    AnalogDirection::Positive
+                } else if value > -self.release {
+                    AnalogDirection::Neutral
+                } else {
+                    AnalogDirection::Negative
+                }
+            }
+        };
+        self.state
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BleShifterEvent {
     Status {
         state: String,
         device_name: Option<String>,
         error: Option<String>,
     },
+    /// Nível de bateria lido via GATT Battery Service (`0x2A19`), 0..=100%.
+    BatteryLevel(u8),
+    /// Estado completo atualizado do controle Zwift Play / Ride / Click.
+    ControllerState(ZwiftControllerState),
     ShiftUp,
     ShiftDown,
 }
@@ -438,6 +590,25 @@ async fn run_ble_connect_and_listen(
         error: None,
     });
 
+    // Leitura opcional de bateria (Battery Service 0x2A19); nunca bloqueia a conexão se ausente.
+    if let Some(battery_char) = chars.iter().find(|c| c.uuid == CHAR_BATTERY_LEVEL).cloned()
+        && let Some(Ok(Ok(bytes))) = await_or_cancel(
+            tokio::time::timeout(BLE_OP_TIMEOUT, peripheral.read(&battery_char)),
+            &mut cancel_rx,
+        )
+        .await
+        && let Some(&pct) = bytes.first()
+        && pct <= 100
+    {
+        debug!("Bateria do controle BLE '{}': {}%", target_name, pct);
+        let _ = event_tx.send(BleShifterEvent::BatteryLevel(pct));
+    }
+
+    if *cancel_rx.borrow() {
+        cleanup_peripheral(&peripheral, Some(&async_char)).await;
+        return Ok(SessionEnd::Cancelled);
+    }
+
     let mut notifications = match await_or_cancel(
         tokio::time::timeout(BLE_OP_TIMEOUT, peripheral.notifications()),
         &mut cancel_rx,
@@ -461,8 +632,7 @@ async fn run_ble_connect_and_listen(
         Some(Ok(Ok(stream))) => stream,
     };
 
-    let mut prev_plus = false;
-    let mut prev_minus = false;
+    let mut prev_state = ZwiftControllerState::default();
 
     loop {
         tokio::select! {
@@ -480,16 +650,18 @@ async fn run_ble_connect_and_listen(
                 }
                 debug!("BLE Zwift RX: {:02x?}", data.value);
 
-                // Decodifica notificação de botões Zwift Click (opcode 0x37) ou Play/Ride (0x23)
-                if let Some((plus_pressed, minus_pressed)) = decode_button_press(&data.value) {
-                    if plus_pressed && !prev_plus {
+                // Decodifica notificação completa de Zwift Click (opcode 0x37) ou Play/Ride (0x23)
+                if let Some(ctrl_state) = decode_controller_state(&data.value) {
+                    if ctrl_state != prev_state {
+                        let _ = event_tx.send(BleShifterEvent::ControllerState(ctrl_state));
+                    }
+                    if ctrl_state.shift_up() && !prev_state.shift_up() {
                         let _ = event_tx.send(BleShifterEvent::ShiftUp);
                     }
-                    if minus_pressed && !prev_minus {
+                    if ctrl_state.shift_down() && !prev_state.shift_down() {
                         let _ = event_tx.send(BleShifterEvent::ShiftDown);
                     }
-                    prev_plus = plus_pressed;
-                    prev_minus = minus_pressed;
+                    prev_state = ctrl_state;
                 }
             }
         }
@@ -540,17 +712,98 @@ pub(crate) fn is_zwift_controller_candidate(
     trimmed.is_empty() && (is_zwift_mfr || has_zwift_svc)
 }
 
-/// Decodifica botões `+` / `-` (ou paddle direito/esquerdo) em pacotes não-criptografados
-/// de Zwift Click (`0x37`) e Zwift Play/Click V2 (`0x23`).
-fn decode_button_press(data: &[u8]) -> Option<(bool, bool)> {
+/// Pula um campo protobuf desconhecido conforme o wire type.
+fn skip_protobuf_field(buf: &[u8], pos: &mut usize, wire: u64) -> Option<()> {
+    match wire {
+        0 => {
+            decode_varint(buf, pos)?;
+            Some(())
+        }
+        1 => {
+            if buf.len().saturating_sub(*pos) < 8 {
+                return None;
+            }
+            *pos += 8;
+            Some(())
+        }
+        2 => {
+            let len = usize::try_from(decode_varint(buf, pos)?).ok()?;
+            if buf.len().saturating_sub(*pos) < len {
+                return None;
+            }
+            *pos += len;
+            Some(())
+        }
+        5 => {
+            if buf.len().saturating_sub(*pos) < 4 {
+                return None;
+            }
+            *pos += 4;
+            Some(())
+        }
+        _ => None,
+    }
+}
+
+/// Decodifica uma mensagem `RideAnalogKeyPress { field 1: Location, field 2: sint32 AnalogValue }`
+/// e também aceita o wrapper `RideAnalogKeyGroup { repeated field 1: RideAnalogKeyPress }`.
+fn decode_analog_entry(sub: &[u8], state: &mut ZwiftControllerState) -> Option<()> {
+    let mut pos = 0;
+    let mut loc: Option<u64> = None;
+    let mut val: Option<i16> = None;
+
+    while pos < sub.len() {
+        let tag = decode_varint(sub, &mut pos)?;
+        let field = tag >> 3;
+        let wire = tag & 0x07;
+        match (field, wire) {
+            (1, 0) => {
+                loc = Some(decode_varint(sub, &mut pos)?);
+            }
+            (2, 0) => {
+                let raw = decode_varint(sub, &mut pos)?;
+                let signed = zigzag_decode(raw);
+                val = Some(signed.clamp(i16::MIN as i64, i16::MAX as i64) as i16);
+            }
+            // Wrapper `RideAnalogKeyGroup`: field 1 (wire 2) contém submensagens `RideAnalogKeyPress`
+            (1, 2) => {
+                let len = usize::try_from(decode_varint(sub, &mut pos)?).ok()?;
+                if sub.len().saturating_sub(pos) < len {
+                    return None;
+                }
+                let nested = &sub[pos..pos + len];
+                pos += len;
+                decode_analog_entry(nested, state)?;
+            }
+            _ => {
+                skip_protobuf_field(sub, &mut pos, wire)?;
+            }
+        }
+    }
+
+    if let (Some(l), Some(v)) = (loc, val) {
+        match l {
+            0 => state.analog_left = v,
+            1 => state.analog_right = v,
+            2 => state.analog_aux0 = v,
+            3 => state.analog_aux1 = v,
+            _ => {}
+        }
+    }
+
+    Some(())
+}
+
+/// Decodifica o estado completo de botões e paddles analógicos em pacotes não-criptografados
+/// de Zwift Click V1 (`0x37`) e Zwift Play / Ride / Click V2 (`0x23`).
+pub fn decode_controller_state(data: &[u8]) -> Option<ZwiftControllerState> {
     let opcode = *data.first()?;
     let body = &data[1..];
     match opcode {
         // Zwift Click V1: 0x37 + protobuf { field 1 (plus): 0=pressed, 1=released; field 2 (minus): 0=pressed, 1=released }
         0x37 => {
             let mut pos = 0;
-            let mut plus = false;
-            let mut minus = false;
+            let mut state = ZwiftControllerState::default();
             while pos < body.len() {
                 let tag = decode_varint(body, &mut pos)?;
                 let field = tag >> 3;
@@ -558,35 +811,83 @@ fn decode_button_press(data: &[u8]) -> Option<(bool, bool)> {
                 if wire == 0 {
                     let val = decode_varint(body, &mut pos)?;
                     if field == 1 && val == 0 {
-                        plus = true;
+                        state.shift_up_right = true;
                     } else if field == 2 && val == 0 {
-                        minus = true;
+                        state.shift_up_left = true;
                     }
                 } else {
                     break;
                 }
             }
-            Some((plus, minus))
+            Some(state)
         }
-        // Zwift Play / Ride / Click V2 (0x23): campo 1 = máscara de 32 bits invertida
-        // (bit em zero = apertado). O Play com firmware novo repassa os dois lados por
-        // um só controle. Convenção do Zwift: trocas da esquerda descem, da direita sobem.
+        // Zwift Play / Ride / Click V2 (0x23):
+        // - field 1 (varint): máscara active-low de 32 bits (bit em zero = apertado)
+        // - field 3 (len-delimited, repetido): RideAnalogKeyPress ou RideAnalogKeyGroup
         0x23 => {
             let mut pos = 0;
-            if decode_varint(body, &mut pos)? != 0x08 {
-                return None;
+            let mut button_map: Option<u32> = None;
+            let mut state = ZwiftControllerState::default();
+
+            while pos < body.len() {
+                let tag = decode_varint(body, &mut pos)?;
+                let field = tag >> 3;
+                let wire = tag & 0x07;
+                match (field, wire) {
+                    (1, 0) => {
+                        let raw = decode_varint(body, &mut pos)?;
+                        button_map = Some(u32::try_from(raw).ok()?);
+                    }
+                    (3, 2) => {
+                        let len = usize::try_from(decode_varint(body, &mut pos)?).ok()?;
+                        if body.len().saturating_sub(pos) < len {
+                            return None;
+                        }
+                        let sub = &body[pos..pos + len];
+                        pos += len;
+                        decode_analog_entry(sub, &mut state)?;
+                    }
+                    _ => {
+                        skip_protobuf_field(body, &mut pos, wire)?;
+                    }
+                }
             }
-            let mask = u32::try_from(decode_varint(body, &mut pos)?).ok()?;
+
+            let mask = button_map?;
             let pressed = !mask;
             if pressed == u32::MAX {
                 return None; // máscara 0 = "tudo apertado": lixo
             }
-            const LEFT_SHIFT: u32 = 0x0100 | 0x0200;
-            const RIGHT_SHIFT: u32 = 0x1000 | 0x2000;
-            Some((pressed & RIGHT_SHIFT != 0, pressed & LEFT_SHIFT != 0))
+
+            state.dpad_left = pressed & 0x0001 != 0;
+            state.dpad_up = pressed & 0x0002 != 0;
+            state.dpad_right = pressed & 0x0004 != 0;
+            state.dpad_down = pressed & 0x0008 != 0;
+            state.button_a = pressed & 0x0010 != 0;
+            state.button_b = pressed & 0x0020 != 0;
+            state.button_y = pressed & 0x0040 != 0;
+            state.button_z = pressed & 0x0080 != 0;
+            state.shift_up_left = pressed & 0x0100 != 0;
+            state.shift_down_left = pressed & 0x0200 != 0;
+            state.powerup_left = pressed & 0x0400 != 0;
+            state.onoff_left = pressed & 0x0800 != 0;
+            state.shift_up_right = pressed & 0x1000 != 0;
+            state.shift_down_right = pressed & 0x2000 != 0;
+            state.powerup_right = pressed & 0x4000 != 0;
+            state.onoff_right = pressed & 0x8000 != 0;
+
+            Some(state)
         }
         _ => None,
     }
+}
+
+/// Decodifica botões `+` / `-` (ou paddle direito/esquerdo) em pacotes não-criptografados
+/// de Zwift Click (`0x37`) e Zwift Play/Click V2 (`0x23`).
+#[cfg(test)]
+fn decode_button_press(data: &[u8]) -> Option<(bool, bool)> {
+    let state = decode_controller_state(data)?;
+    Some((state.shift_up(), state.shift_down()))
 }
 
 #[cfg(test)]
@@ -747,6 +1048,152 @@ mod real_capture_tests {
     fn truncated_play_packets_do_not_panic() {
         for len in 0..PLAY_LEFT_SHIFT.len() {
             let _ = decode_button_press(&PLAY_LEFT_SHIFT[..len]);
+            let _ = decode_controller_state(&PLAY_LEFT_SHIFT[..len]);
         }
+    }
+
+    /// Constrói um pacote `0x23` completo com máscara de botões e canais analógicos (`sint32` zigzag).
+    fn build_play_packet(pressed_bits: u32, analogs: &[(u64, i64)]) -> Vec<u8> {
+        let mask = !pressed_bits;
+        let mut out = vec![0x23, 0x08];
+        crate::zwift_proto::encode_varint(mask as u64, &mut out);
+        for &(loc, val) in analogs {
+            let mut sub = Vec::new();
+            sub.push(0x08);
+            crate::zwift_proto::encode_varint(loc, &mut sub);
+            sub.push(0x10);
+            crate::zwift_proto::encode_varint(crate::zwift_proto::zigzag_encode(val), &mut sub);
+            out.push(0x1A);
+            crate::zwift_proto::encode_varint(sub.len() as u64, &mut out);
+            out.extend_from_slice(&sub);
+        }
+        out
+    }
+
+    #[test]
+    fn decode_full_state_from_real_captures() {
+        let idle = decode_controller_state(PLAY_IDLE).expect("idle decodes");
+        assert_eq!(idle, ZwiftControllerState::default());
+        assert!(!idle.any_active());
+
+        let left_shift = decode_controller_state(PLAY_LEFT_SHIFT).expect("left shift decodes");
+        assert!(left_shift.shift_up_left);
+        assert!(left_shift.shift_down());
+        assert!(!left_shift.shift_up());
+        assert!(left_shift.any_active());
+
+        let up = decode_controller_state(PLAY_DPAD_UP).expect("dpad up decodes");
+        assert!(up.dpad_up);
+        assert!(!up.dpad_down);
+        assert!(!up.shift_up() && !up.shift_down());
+
+        let down = decode_controller_state(PLAY_DPAD_DOWN).expect("dpad down decodes");
+        assert!(down.dpad_down);
+        assert!(!down.dpad_up);
+    }
+
+    #[test]
+    fn decode_all_digital_buttons_and_combinations() {
+        let pkt = build_play_packet(
+            0x0001 | 0x0004 | 0x0010 | 0x0020 | 0x0040 | 0x0080 | 0x0400 | 0x0800 | 0x4000 | 0x8000,
+            &[],
+        );
+        let st = decode_controller_state(&pkt).expect("combo decodes");
+        assert!(st.dpad_left);
+        assert!(!st.dpad_up);
+        assert!(st.dpad_right);
+        assert!(!st.dpad_down);
+        assert!(st.button_a);
+        assert!(st.button_b);
+        assert!(st.button_y);
+        assert!(st.button_z);
+        assert!(st.powerup_left);
+        assert!(st.onoff_left);
+        assert!(st.powerup_right);
+        assert!(st.onoff_right);
+        assert!(!st.shift_up());
+        assert!(!st.shift_down());
+    }
+
+    #[test]
+    fn decode_analog_paddles_positive_and_negative_zigzag() {
+        let pkt = build_play_packet(0x0010, &[(0, -80), (1, 65), (2, -30), (3, 100)]);
+        let st = decode_controller_state(&pkt).expect("analog decodes");
+        assert!(st.button_a);
+        assert_eq!(st.analog_left, -80);
+        assert_eq!(st.analog_right, 65);
+        assert_eq!(st.analog_aux0, -30);
+        assert_eq!(st.analog_aux1, 100);
+        assert!(st.any_active());
+
+        // Somente paddle abaixo do limiar não marca `any_active`
+        let quiet = build_play_packet(0, &[(0, 10), (1, -24)]);
+        let quiet_st = decode_controller_state(&quiet).expect("quiet decodes");
+        assert_eq!(quiet_st.analog_left, 10);
+        assert_eq!(quiet_st.analog_right, -24);
+        assert!(!quiet_st.any_active());
+    }
+
+    #[test]
+    fn decode_wrapped_analog_key_group() {
+        // RideAnalogKeyGroup: field 3 -> { field 1 (0x0A): RideAnalogKeyPress, field 1 (0x0A): ... }
+        let mut entry0 = vec![0x08, 0x00, 0x10];
+        crate::zwift_proto::encode_varint(crate::zwift_proto::zigzag_encode(-55), &mut entry0);
+        let mut entry1 = vec![0x08, 0x01, 0x10];
+        crate::zwift_proto::encode_varint(crate::zwift_proto::zigzag_encode(72), &mut entry1);
+
+        let mut group = Vec::new();
+        group.push(0x0A);
+        crate::zwift_proto::encode_varint(entry0.len() as u64, &mut group);
+        group.extend_from_slice(&entry0);
+        group.push(0x0A);
+        crate::zwift_proto::encode_varint(entry1.len() as u64, &mut group);
+        group.extend_from_slice(&entry1);
+
+        let mut pkt = vec![0x23, 0x08];
+        crate::zwift_proto::encode_varint(u32::MAX as u64, &mut pkt);
+        pkt.push(0x1A);
+        crate::zwift_proto::encode_varint(group.len() as u64, &mut pkt);
+        pkt.extend_from_slice(&group);
+
+        let st = decode_controller_state(&pkt).expect("wrapped group decodes");
+        assert_eq!(st.analog_left, -55);
+        assert_eq!(st.analog_right, 72);
+    }
+
+    #[test]
+    fn malformed_analog_submessage_is_rejected() {
+        // Submensagem 0x1A declara comprimento 20 mas só há 2 bytes
+        let mut bad_len = vec![0x23, 0x08];
+        crate::zwift_proto::encode_varint(u32::MAX as u64, &mut bad_len);
+        bad_len.extend_from_slice(&[0x1A, 20, 0x08, 0x00]);
+        assert_eq!(decode_controller_state(&bad_len), None);
+
+        // Wire type inválido (3 = start group deprecated)
+        let mut bad_wire = vec![0x23, 0x08];
+        crate::zwift_proto::encode_varint(u32::MAX as u64, &mut bad_wire);
+        bad_wire.push((4 << 3) | 3);
+        assert_eq!(decode_controller_state(&bad_wire), None);
+    }
+
+    #[test]
+    fn analog_hysteresis_prevents_boundary_chatter() {
+        let mut axis = AnalogAxisHysteresis::default();
+        assert_eq!(axis.state(), AnalogDirection::Neutral);
+        assert_eq!(axis.update(24), AnalogDirection::Neutral);
+        assert_eq!(axis.update(25), AnalogDirection::Positive);
+        // Oscilação entre release (15) e engage (25) mantém estado ativo
+        assert_eq!(axis.update(20), AnalogDirection::Positive);
+        assert_eq!(axis.update(15), AnalogDirection::Positive);
+        // Só solta abaixo do release threshold
+        assert_eq!(axis.update(14), AnalogDirection::Neutral);
+        // Lado negativo simétrico
+        assert_eq!(axis.update(-24), AnalogDirection::Neutral);
+        assert_eq!(axis.update(-25), AnalogDirection::Negative);
+        assert_eq!(axis.update(-15), AnalogDirection::Negative);
+        // Inversão direta sem travar
+        assert_eq!(axis.update(30), AnalogDirection::Positive);
+        assert_eq!(axis.update(-30), AnalogDirection::Negative);
+        assert_eq!(axis.update(-10), AnalogDirection::Neutral);
     }
 }
