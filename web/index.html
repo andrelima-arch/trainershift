@@ -95,37 +95,6 @@
       </div>
     </header>
 
-    <!-- BANNER DE CONEXÃO AO AGENTE LOCAL (SOMENTE MODO HOSPEDADO /app/) -->
-    <section id="hostedAgentBanner" class="neu-card hosted-banner hidden" aria-live="polite">
-      <div class="hosted-banner-main">
-        <div class="hosted-banner-copy">
-          <div class="hosted-title-row">
-            <span id="hostedBannerDot" class="status-dot warn"></span>
-            <strong id="hostedBannerTitle" data-i18n="hostedOfflineTitle">Waiting for local ZwiftANT agent</strong>
-            <span id="hostedAgentEndpointTag" class="soft-chip hosted-endpoint-chip">http://127.0.0.1:7878</span>
-          </div>
-          <p id="hostedBannerDesc" class="hosted-banner-desc" data-i18n="hostedOfflineDesc">
-            All ANT+ FE-C, Direct Connect, and BLE processing runs 100% locally on your PC. Start zwift-ant.exe (or zwift-ant.exe --headless) and this page will connect automatically.
-          </p>
-        </div>
-
-        <form id="hostedPortForm" class="hosted-port-form">
-          <label class="hosted-port-well neu-inset" title="Local agent port (127.0.0.1)" data-i18n-title="hostedPortTitle">
-            <span class="hosted-port-prefix">127.0.0.1:</span>
-            <input id="hostedPortInput" type="number" min="1" max="65535" step="1" value="7878" aria-label="Local agent port" />
-          </label>
-          <button type="submit" id="btnHostedReconnect" class="apply-pill" data-i18n="btnReconnect">Reconnect</button>
-        </form>
-      </div>
-
-      <div id="hostedBannerLinks" class="hosted-banner-links">
-        <a id="btnHostedOpenLocal" class="soft-action-btn hosted-link-btn" href="http://127.0.0.1:7878" target="_blank" rel="noopener noreferrer" data-i18n="hostedOpenLocal">Open Local Cockpit (127.0.0.1)</a>
-        <a class="soft-action-btn hosted-link-btn" href="https://github.com/andrelima-arch/zwift-ant/releases/latest/download/zwift-ant.exe" target="_blank" rel="noopener noreferrer" data-i18n="hostedDownloadExe">Download zwift-ant.exe</a>
-        <a class="soft-action-btn hosted-link-btn" href="../demo/" data-i18n="hostedTryDemo">Try Interactive Demo</a>
-        <a class="soft-action-btn hosted-link-btn btn-muted" href="../" data-i18n="hostedBackHome">Back to Home</a>
-      </div>
-    </section>
-
     <!-- ABA 1: COCKPIT PRINCIPAL -->
     <main id="viewCockpit" class="cockpit-grid">
       <!-- CARD 1: MARCHA VIRTUAL COM GAUGE CIRCULAR -->

@@ -37,6 +37,5 @@ jobs:
         run: |
           node scripts/build-pages.mjs
           node --check _site/site.js
-          node --check _site/app/app.js
           node --check _site/demo/app.js
           node --check _site/demo/demo-sim.js

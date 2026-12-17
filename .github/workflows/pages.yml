@@ -25,13 +25,12 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Build static site, /app/, and /demo/
+      - name: Build static site and /demo/ preview
         run: node scripts/build-pages.mjs
 
       - name: Validate JavaScript syntax
         run: |
           node --check _site/site.js
-          node --check _site/app/app.js
           node --check _site/demo/app.js
           node --check _site/demo/demo-sim.js
 

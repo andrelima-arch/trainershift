@@ -493,8 +493,8 @@
 
   const DEMO_COPY = {
     en: {
-      badge: "INTERACTIVE DEMO",
-      hint: "100% in-browser simulator · Test gears, factor & road grade:",
+      badge: "SIMULATION PREVIEW",
+      hint: "Browser preview only (no real trainer/HRM) — download zwift-ant.exe to ride:",
       flat: "Flat 0%",
       rolling: "Rolling",
       climb: "Climb +6%",
@@ -504,8 +504,8 @@
       home: "← Home",
     },
     pt: {
-      badge: "DEMO INTERATIVA",
-      hint: "Simulador 100% no navegador · Teste marchas, fator e inclinação:",
+      badge: "PRÉVIA SIMULADA",
+      hint: "Apenas simulação (não conecta hardware real) — baixe o zwift-ant.exe para pedalar:",
       flat: "Plano 0%",
       rolling: "Ondulado",
       climb: "Subida +6%",

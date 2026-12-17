@@ -30,12 +30,12 @@
       <nav class="nav-links" aria-label="Primary navigation">
         <a href="#how-it-works" data-i18n="navHow">How It Works</a>
         <a href="#setup" data-i18n="navSetup">3-Step Setup</a>
-        <a href="#try" data-i18n="navDemo">Demo &amp; Web App</a>
+        <a href="#try" data-i18n="navDemo">Preview</a>
         <a href="#download" data-i18n="navDownload">Download</a>
       </nav>
 
       <div class="nav-actions">
-        <a class="nav-pill-btn" href="./app/" data-i18n="navOpenCockpit">Open Cockpit</a>
+        <a class="nav-pill-btn" href="#download" data-i18n="navDownloadCta">Download .exe</a>
         <a
           class="icon-tile"
           href="https://github.com/andrelima-arch/zwift-ant"
@@ -104,10 +104,8 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polygon points="5 3 19 12 5 21 5 3" />
               </svg>
-              <span data-i18n="ctaTryDemo">Try Interactive Demo</span>
+              <span data-i18n="ctaTryDemo">Try Simulator Preview</span>
             </a>
-
-            <a class="btn-ghost" href="./app/" data-i18n="ctaOpenApp">Connect to Local Agent (/app/)</a>
           </div>
 
           <p class="hero-footnote" data-i18n="heroFootnote">
@@ -254,43 +252,29 @@
         </div>
       </section>
 
-      <!-- INTERACTIVE DEMO & WEB COCKPIT -->
+      <!-- INTERACTIVE BROWSER PREVIEW -->
       <section id="try" class="section">
         <div class="section-head">
-          <span class="eyebrow" data-i18n="eyebrowTry">Try Right Now</span>
-          <h2 data-i18n="titleTry">Browser Demo &amp; Hosted Web Cockpit</h2>
+          <span class="eyebrow" data-i18n="eyebrowTry">Try Before Downloading</span>
+          <h2 data-i18n="titleTry">Interactive Simulator Preview</h2>
           <p class="section-sub" data-i18n="subTry">
-            Explore the exact cockpit interface directly in your browser — either with the built-in physics simulator or connected locally to your running zwift-ant.exe.
+            Explore the ZwiftANT cockpit right in your browser with simulated power and road gradients. To connect real ANT+ trainers, HRM sensors, and Zwift, simply download and run zwift-ant.exe on Windows.
           </p>
         </div>
 
-        <div class="split-grid">
-          <article class="neu-card mode-card">
-            <div class="mode-card-head">
-              <span class="soft-chip" data-i18n="demoChip">No Install · 100% Browser JS</span>
-              <h3 data-i18n="demoCardTitle">Interactive Cockpit Demo</h3>
-            </div>
-            <p data-i18n="demoCardDesc">
-              Test all 24 virtual gears, Gear Ratio Factor presets and slider, live SVG power curve, road gradients (Flat, Rolling, Climb, Descent), weight settings, and Light/Dark + EN/PT themes using the exact ZwiftANT physics engine running in pure JavaScript.
-            </p>
-            <div class="mode-card-actions">
-              <a class="btn-primary" href="./demo/" data-i18n="demoCardBtn">Launch Interactive Demo</a>
-            </div>
-          </article>
-
-          <article class="neu-card mode-card">
-            <div class="mode-card-head">
-              <span class="soft-chip" data-i18n="appChip">Local Agent · 127.0.0.1:7878</span>
-              <h3 data-i18n="appCardTitle">Web Cockpit Connected Locally</h3>
-            </div>
-            <p data-i18n="appCardDesc">
-              Already running zwift-ant.exe (or zwift-ant.exe --headless) on your PC? Open the hosted cockpit at /app/ to control gears, calibration, and live telemetry over local loopback HTTP + WebSocket — with zero data leaving your computer.
-            </p>
-            <div class="mode-card-actions">
-              <a class="btn-secondary" href="./app/" data-i18n="appCardBtn">Open Web Cockpit (/app/)</a>
-            </div>
-          </article>
-        </div>
+        <article class="neu-card mode-card preview-card">
+          <div class="mode-card-head">
+            <span class="soft-chip" data-i18n="demoChip">Simulation Only · No Hardware Required</span>
+            <h3 data-i18n="demoCardTitle">Interactive Cockpit Preview</h3>
+          </div>
+          <p data-i18n="demoCardDesc">
+            Test all 24 virtual gears, Gear Ratio Factor presets and slider, live SVG power curve, road gradients (Flat, Rolling, Climb, Descent), weight settings, and Light/Dark + EN/PT themes using ZwiftANT's exact physics engine in JavaScript.
+          </p>
+          <div class="mode-card-actions">
+            <a class="btn-primary" href="./demo/" data-i18n="demoCardBtn">Open Simulator Preview</a>
+            <a class="btn-secondary" href="#download" data-i18n="demoCardDownload">Download zwift-ant.exe to Ride</a>
+          </div>
+        </article>
       </section>
 
       <!-- DOWNLOAD, REQUIREMENTS & SMARTSCREEN -->
@@ -337,7 +321,7 @@
               <a
                 id="btnDlZip"
                 class="btn-secondary"
-                href="https://github.com/andrelima-arch/zwift-ant/releases/download/v0.2.0/zwift-ant-v0.2.0-windows-x64.zip"
+                href="https://github.com/andrelima-arch/zwift-ant/releases/download/v0.2.1/zwift-ant-v0.2.1-windows-x64.zip"
                 rel="noopener noreferrer"
               >
                 <span data-i18n="btnDownloadZip">Portable .zip</span>
@@ -396,8 +380,7 @@
         <a href="https://github.com/andrelima-arch/zwift-ant" target="_blank" rel="noopener noreferrer">GitHub</a>
         <a href="https://github.com/andrelima-arch/zwift-ant/releases" target="_blank" rel="noopener noreferrer" data-i18n="footerReleases">Releases</a>
         <a href="https://github.com/andrelima-arch/zwift-ant/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" data-i18n="footerLicense">GPLv3 License</a>
-        <a href="./demo/" data-i18n="footerDemo">Interactive Demo</a>
-        <a href="./app/" data-i18n="footerApp">Web Cockpit</a>
+        <a href="./demo/" data-i18n="footerDemo">Simulator Preview</a>
       </div>
       <p class="footer-disclaimer" data-i18n="footerDisclaimer">
         ZwiftANT is an independent open-source community project and is not affiliated with, endorsed by, or associated with Zwift, Wahoo Fitness, Garmin, or ANT+. All trademarks belong to their respective owners.
