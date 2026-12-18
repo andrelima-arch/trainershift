@@ -1680,6 +1680,72 @@ kbd {
   font-size: 13px;
 }
 .hud-options { gap: 10px 16px; }
+.hud-display { margin-block: 4px; }
+#hudSettings input { accent-color: var(--accent-solid); }
+#hudAlpha { flex: 1; min-width: 0; width: 100%; }
+
+#hudLayout {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 13px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--surface-well);
+  box-shadow: var(--neu-inset-soft);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+#hudLayout:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: 2px;
+}
+#hudLayout option {
+  background: var(--surface-flat);
+  color: var(--text-main);
+}
+@supports (appearance: base-select) {
+  #hudLayout, #hudLayout::picker(select) { appearance: base-select; }
+  #hudLayout { align-items: center; }
+  #hudLayout::picker-icon {
+    content: "";
+    width: 7px;
+    height: 7px;
+    margin: 0 3px 3px auto;
+    border: solid var(--accent-solid);
+    border-width: 0 2px 2px 0;
+    rotate: 45deg;
+  }
+  #hudLayout:open::picker-icon { rotate: 225deg; margin-block: 3px 0; }
+  #hudLayout::picker(select) {
+    min-width: anchor-size(width);
+    margin-block: 6px;
+    padding: 5px;
+    border: 0;
+    border-radius: 16px;
+    background: var(--surface-flat);
+    box-shadow: 0 8px 22px var(--shadow-dark), inset 1px 1px 1px var(--rim-light);
+    font: inherit;
+  }
+  #hudLayout option {
+    padding: 9px 11px;
+    border-radius: 11px;
+    cursor: pointer;
+  }
+  #hudLayout option::checkmark { order: 1; margin-inline-start: auto; }
+  #hudLayout option:checked {
+    background: var(--surface-well);
+    color: var(--accent-solid);
+    box-shadow: var(--neu-inset-soft);
+  }
+  #hudLayout option:is(:hover, :focus-visible) {
+    background: var(--accent-grad-h);
+    color: #fff;
+    box-shadow: none;
+  }
+}
 #btnHud { white-space: nowrap; }
 
 .settings-form {

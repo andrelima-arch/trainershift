@@ -572,12 +572,15 @@
               <input type="checkbox" id="hudLocked">
               <span data-i18n="hudLock">Lock position and pass clicks through to the game</span>
             </label>
-            <div class="hud-options">
-              <select id="hudLayout" aria-label="HUD">
-                <option value="bar" data-i18n="hudBar">Discrete bar</option>
-                <option value="compact" data-i18n="hudCompact">Compact</option>
-              </select>
-              <label><span data-i18n="hudAlpha">Opacity</span>
+            <div class="settings-grid-2 hud-display">
+              <label class="settings-field">
+                <span class="sf-lbl" data-i18n="hudLayoutLabel">Layout</span>
+                <select id="hudLayout">
+                  <option value="bar" data-i18n="hudBar">Discrete bar</option>
+                  <option value="compact" data-i18n="hudCompact">Compact</option>
+                </select>
+              </label>
+              <label class="settings-field"><span class="sf-lbl" data-i18n="hudAlpha">Opacity</span>
                 <input type="range" min="0" max="100" value="55" id="hudAlpha">
               </label>
             </div>
