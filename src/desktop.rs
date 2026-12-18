@@ -299,7 +299,7 @@ fn open_hud(
     let size = monitor.size().to_logical::<f64>(scale);
     let pos = monitor.position().to_logical::<f64>(scale);
     let builder = WindowBuilder::new()
-        .with_title("ZwiftANT HUD")
+        .with_title("")
         .with_decorations(false)
         .with_transparent(true)
         .with_always_on_top(true)
@@ -320,6 +320,8 @@ fn open_hud(
             .with_undecorated_shadow(false)
     };
     let window = builder.build(target)?;
+    #[cfg(windows)]
+    remove_hud_frame(&window);
     let id = window.id();
     let page = format!("{url}/hud");
     let view = WebViewBuilder::new_with_web_context(context)
@@ -377,12 +379,58 @@ fn fit_hud(
         window.set_outer_position(p);
     }
     window.set_inner_size(size);
-    let _ = window.set_ignore_cursor_events(locked);
-    if first {
-        window.set_visible(true);
-    }
     #[cfg(windows)]
-    remove_hud_frame(window);
+    show_hud(window, locked);
+    #[cfg(not(windows))]
+    {
+        let _ = window.set_ignore_cursor_events(locked);
+        if first {
+            window.set_visible(true);
+        }
+    }
+}
+
+// Tao rewrites WS_CAPTION when toggling visibility or mouse input. Even a
+// temporary caption can leave pixels behind the transparent WebView2 surface.
+// Strip the frame before creating the WebView and change only the input flags.
+#[cfg(windows)]
+fn hud_input_style(style: u32, locked: bool) -> u32 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let click_through = WS_EX_TRANSPARENT | WS_EX_LAYERED;
+    if locked {
+        style | click_through
+    } else {
+        style & !click_through
+    }
+}
+
+#[cfg(windows)]
+fn show_hud(window: &Window, locked: bool) {
+    use tao::platform::windows::WindowExtWindows;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let hwnd = window.hwnd() as *mut _;
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let next = hud_input_style(style, locked);
+        if style != next {
+            SetWindowLongW(hwnd, GWL_EXSTYLE, next as i32);
+        }
+        if !window.is_visible() {
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn locking_and_unlocking_only_changes_hud_input_flags() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let base = WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+    let locked = hud_input_style(base, true);
+    assert_eq!(locked, base | WS_EX_LAYERED | WS_EX_TRANSPARENT);
+    assert_eq!(hud_input_style(locked, true), locked);
+    assert_eq!(hud_input_style(locked, false), base);
+    assert_eq!(hud_input_style(base, false), base);
 }
 
 #[cfg(windows)]
@@ -390,7 +438,6 @@ fn remove_hud_frame(window: &Window) {
     use tao::platform::windows::WindowExtWindows;
     use windows_sys::Win32::{Graphics::Dwm::*, UI::WindowsAndMessaging::*};
     let hwnd = window.hwnd() as *mut _;
-    // Tao may restore the standard frame when changing click-through mode.
     // Keep the overlay out of Alt+Tab without making it owned by the main window.
     unsafe {
         let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
