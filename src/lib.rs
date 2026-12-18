@@ -9,6 +9,7 @@ pub mod ble_shifter;
 #[cfg(target_os = "windows")]
 pub mod bonjour_win;
 pub mod bridge;
+pub mod cadence_filter;
 pub mod config;
 pub mod desktop;
 pub mod dircon;

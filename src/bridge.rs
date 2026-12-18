@@ -9,6 +9,7 @@
 
 use crate::ant_fec::{AntEvent, TrainerResistanceCommand, spawn_ant_worker};
 use crate::ble_shifter::{BleShifterCommand, BleShifterEvent, spawn_ble_shifter_task};
+use crate::cadence_filter::{CadencePhysicsFilter, CadenceSampleInput};
 use crate::config::{
     AppConfig, ControlMode, MyWhooshShiftMode, PlatformMode, sanitize_advertised_name,
     sanitize_obc_name,
@@ -127,10 +128,12 @@ struct InternalState {
     cadence_rpm: u8,
     heart_rate_bpm: u8,
     smoothed_cadence_rpm: f64,
-    last_pedaling_instant: Instant,
+    cadence_filter: CadencePhysicsFilter,
     last_power_drop_log: Option<Instant>,
+    last_cadence_diag_log: Option<Instant>,
     urgent_tx_rev: u64,
     trainer_speed_kmh: f64,
+    trainer_speed_updated_at: Option<Instant>,
     zwift_grade_pct: f64,
     wind_mps: f64,
     crr: f64,
@@ -199,11 +202,13 @@ impl InternalState {
             raw_power_watts: 0,
             cadence_rpm: 0,
             heart_rate_bpm: 0,
-            smoothed_cadence_rpm: 70.0,
-            last_pedaling_instant: Instant::now() - std::time::Duration::from_secs(10),
+            smoothed_cadence_rpm: CadencePhysicsFilter::NEUTRAL_CADENCE_RPM,
+            cadence_filter: CadencePhysicsFilter::new(Instant::now()),
             last_power_drop_log: None,
+            last_cadence_diag_log: None,
             urgent_tx_rev: 0,
             trainer_speed_kmh: 0.0,
+            trainer_speed_updated_at: None,
             zwift_grade_pct: 0.0,
             wind_mps: 0.0,
             crr: 0.004,
@@ -270,15 +275,24 @@ impl InternalState {
             } else {
                 self.trainer_speed_kmh
             };
+            let trainer_speed_age_ms = self.trainer_speed_updated_at.map(|ts| {
+                ts.elapsed()
+                    .as_millis()
+                    .min(u32::MAX as u128) as u32
+            });
             self.recorder.record_sample(SampleRecord {
                 kind: "sample",
                 t_sec: 0.0,
                 power: self.power_watts,
                 raw_power: self.raw_power_watts,
                 cadence: self.cadence_rpm,
+                physics_cadence_rpm: (self.smoothed_cadence_rpm * 10.0).round() / 10.0,
+                cadence_filter_state: self.cadence_filter.state(),
                 heart_rate_bpm: self.heart_rate_bpm,
                 hrm_connected: self.hrm_connected,
                 speed_kmh: (speed * 10.0).round() / 10.0,
+                trainer_speed_kmh: (self.trainer_speed_kmh * 10.0).round() / 10.0,
+                trainer_speed_age_ms,
                 virtual_gear: self.virtual_gear,
                 zwift_ratio: (self.zwift_gear_ratio * 100.0).round() / 100.0,
                 gear_factor: (self.config.gear_factor * 100.0).round() / 100.0,
@@ -549,6 +563,99 @@ impl InternalState {
 
     fn mark_urgent_tx(&mut self) {
         self.urgent_tx_rev = self.urgent_tx_rev.wrapping_add(1);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_ant_telemetry(
+        &mut self,
+        power_watts: u16,
+        raw_power_watts: u16,
+        cadence_rpm: u8,
+        speed_kmh: f64,
+        speed_updated_at: Option<Instant>,
+        page19_progressed: bool,
+        now: Instant,
+    ) -> TrainerResistanceCommand {
+        let prev_raw = self.raw_power_watts;
+        let dt = now
+            .saturating_duration_since(self.last_tel_instant)
+            .as_secs_f64()
+            .clamp(0.0, 2.0);
+        self.last_tel_instant = now;
+        self.power_watts = power_watts;
+        self.raw_power_watts = raw_power_watts;
+        // Cadência transmitida ao Zwift/MyWhoosh/UI permanece 100% fiel ao sensor (sem alterar).
+        self.cadence_rpm = cadence_rpm;
+        self.trainer_speed_kmh = speed_kmh;
+        self.trainer_speed_updated_at = speed_updated_at;
+
+        // Diagnóstico discreto no .jsonl para quedas abruptas (ex.: 500 W → 0 W)
+        if prev_raw >= 250
+            && raw_power_watts == 0
+            && self.last_power_drop_log.is_none_or(|t| {
+                now.saturating_duration_since(t) >= std::time::Duration::from_secs(5)
+            })
+        {
+            self.last_power_drop_log = Some(now);
+            let diag = format!(
+                "diag: queda abrupta de potência bruta {}W→0W (reportada={}W, cad={}rpm, vel={:.1}km/h, grade={:+.1}%)",
+                prev_raw, power_watts, cadence_rpm, speed_kmh, self.trainer_grade_pct
+            );
+            debug!("{}", diag);
+            self.recorder.record_event(&diag);
+            self.report_recording_error();
+        }
+
+        // Proteção de cadência exclusiva da malha de resistência física (4 estados).
+        let filter_out = self.cadence_filter.update(CadenceSampleInput {
+            raw_cadence_rpm: cadence_rpm,
+            power_watts,
+            trainer_speed_kmh: speed_kmh,
+            speed_updated_at,
+            page19_progressed,
+            now,
+        });
+        self.smoothed_cadence_rpm = filter_out.physics_cadence_rpm;
+
+        if let Some(reason) = filter_out.transition_reason {
+            let cooldown_ok = reason == "recuperacao_confirmada"
+                || self.last_cadence_diag_log.is_none_or(|t| {
+                    now.saturating_duration_since(t) >= std::time::Duration::from_secs(10)
+                });
+            if cooldown_ok {
+                self.last_cadence_diag_log = Some(now);
+                let age_str = speed_updated_at
+                    .map(|ts| format!("{}ms", now.saturating_duration_since(ts).as_millis()))
+                    .unwrap_or_else(|| "none".into());
+                let diag = format!(
+                    "diag: filtro cadência física → {} ({}, raw={}rpm, phys={:.1}rpm, P={}W, vel={:.1}km/h@{})",
+                    filter_out.state.as_str(),
+                    reason,
+                    cadence_rpm,
+                    filter_out.physics_cadence_rpm,
+                    power_watts,
+                    speed_kmh,
+                    age_str
+                );
+                debug!("{}", diag);
+                self.recorder.record_event(&diag);
+                self.report_recording_error();
+            }
+        }
+
+        if cadence_rpm > 0 {
+            self.crank_rev_accum += (cadence_rpm as f64 / 60.0) * dt;
+            let whole = self.crank_rev_accum.floor() as u16;
+            if whole > 0 {
+                self.crank_rev_accum -= whole as f64;
+                self.cum_crank_revs = self.cum_crank_revs.wrapping_add(whole);
+                let ticks =
+                    ((whole as f64 / (cadence_rpm as f64 / 60.0)) * 1024.0).round() as u16;
+                self.last_crank_event_1024 = self.last_crank_event_1024.wrapping_add(ticks);
+            }
+        }
+
+        self.recompute_physics()
     }
 
     fn recompute_physics(&mut self) -> TrainerResistanceCommand {
@@ -834,8 +941,17 @@ impl Bridge {
                                 }
                             }
                             AntEvent::TrainerConnected { device_id } => {
+                                let switched_trainer =
+                                    s.trainer_device_id != 0 && s.trainer_device_id != device_id;
                                 s.trainer_connected = true;
                                 s.trainer_device_id = device_id;
+                                if switched_trainer {
+                                    let now = Instant::now();
+                                    s.cadence_filter.reset(now);
+                                    s.smoothed_cadence_rpm = s.cadence_filter.physics_cadence_rpm();
+                                    s.trainer_speed_kmh = 0.0;
+                                    s.trainer_speed_updated_at = None;
+                                }
                                 s.push_log(format!("Smart Trainer ANT+ FE-C conectado (ID {})", device_id));
                                 s.mark_urgent_tx();
                                 let cmd = s.recompute_physics();
@@ -850,61 +966,28 @@ impl Bridge {
                                 s.raw_power_watts = 0;
                                 s.cadence_rpm = 0;
                                 s.trainer_speed_kmh = 0.0;
+                                s.trainer_speed_updated_at = None;
+                                s.cadence_filter.reset(Instant::now());
+                                s.smoothed_cadence_rpm = s.cadence_filter.physics_cadence_rpm();
                             }
-                            AntEvent::Telemetry { power_watts, raw_power_watts, cadence_rpm, speed_kmh } => {
+                            AntEvent::Telemetry {
+                                power_watts,
+                                raw_power_watts,
+                                cadence_rpm,
+                                speed_kmh,
+                                speed_updated_at,
+                                page19_progressed,
+                            } => {
                                 let now = Instant::now();
-                                let prev_raw = s.raw_power_watts;
-                                let dt = s.last_tel_instant.elapsed().as_secs_f64().clamp(0.0, 2.0);
-                                s.last_tel_instant = now;
-                                s.power_watts = power_watts;
-                                s.raw_power_watts = raw_power_watts;
-                                s.cadence_rpm = cadence_rpm;
-                                s.trainer_speed_kmh = speed_kmh;
-
-                                // Diagnóstico discreto no .jsonl para quedas abruptas (ex.: 500 W → 0 W)
-                                if prev_raw >= 250
-                                    && raw_power_watts == 0
-                                    && s.last_power_drop_log.is_none_or(|t| {
-                                        now.duration_since(t) >= std::time::Duration::from_secs(5)
-                                    })
-                                {
-                                    s.last_power_drop_log = Some(now);
-                                    let diag = format!(
-                                        "diag: queda abrupta de potência bruta {}W→0W (reportada={}W, cad={}rpm, vel={:.1}km/h, grade={:+.1}%)",
-                                        prev_raw, power_watts, cadence_rpm, speed_kmh, s.trainer_grade_pct
-                                    );
-                                    debug!("{}", diag);
-                                    s.recorder.record_event(&diag);
-                                    s.report_recording_error();
-                                }
-
-                                // Suaviza cadência (EMA tau=1.0s) para eliminar jitter no freio do rolo
-                                // e evita salto brusco ao parar/arrancar (segura 3s em coasting, relaxa suavemente p/ 70 RPM)
-                                if cadence_rpm >= 20 {
-                                    s.last_pedaling_instant = Instant::now();
-                                    let target_rpm = (cadence_rpm as f64).clamp(45.0, 125.0);
-                                    let alpha = (1.0 - (-dt / 1.0).exp()).clamp(0.05, 0.6);
-                                    s.smoothed_cadence_rpm +=
-                                        (target_rpm - s.smoothed_cadence_rpm) * alpha;
-                                } else if s.last_pedaling_instant.elapsed()
-                                    >= std::time::Duration::from_secs(3)
-                                {
-                                    let alpha = (1.0 - (-dt / 2.0).exp()).clamp(0.02, 0.3);
-                                    s.smoothed_cadence_rpm += (70.0 - s.smoothed_cadence_rpm) * alpha;
-                                }
-
-                                if cadence_rpm > 0 {
-                                    s.crank_rev_accum += (cadence_rpm as f64 / 60.0) * dt;
-                                    let whole = s.crank_rev_accum.floor() as u16;
-                                    if whole > 0 {
-                                        s.crank_rev_accum -= whole as f64;
-                                        s.cum_crank_revs = s.cum_crank_revs.wrapping_add(whole);
-                                        let ticks = ((whole as f64 / (cadence_rpm as f64 / 60.0)) * 1024.0).round() as u16;
-                                        s.last_crank_event_1024 = s.last_crank_event_1024.wrapping_add(ticks);
-                                    }
-                                }
-
-                                let cmd = s.recompute_physics();
+                                let cmd = s.apply_ant_telemetry(
+                                    power_watts,
+                                    raw_power_watts,
+                                    cadence_rpm,
+                                    speed_kmh,
+                                    speed_updated_at,
+                                    page19_progressed,
+                                    now,
+                                );
                                 let _ = ant_cmd_loop.send(cmd);
                                 // Telemetria periódica já é enviada à UI pelo ui_tick (250ms),
                                 // evitando flood de serialização JSON no WebSocket.
@@ -2071,6 +2154,108 @@ mod tests {
             tokio::net::TcpStream::connect(("127.0.0.1", old_obc_port))
                 .await
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn cadence_filter_preserves_transmitted_telemetry_and_immediate_gear_grade_response() {
+        use crate::cadence_filter::CadenceFilterState;
+        use std::time::Duration;
+
+        let mut cfg = AppConfig {
+            gear_factor: 0.60,
+            rider_weight_kg: 86.0,
+            bike_weight_kg: 5.7,
+            ..AppConfig::default()
+        };
+        cfg.use_custom_weight = true;
+        let mut s = InternalState::new(cfg, "KICKR CORE 0001".into());
+        s.zwift_gear_ratio = ratio_from_gear_index(5);
+        s.zwift_grade_pct = 0.0;
+        let _ = s.recompute_physics();
+
+        let t0 = Instant::now();
+        s.last_tel_instant = t0;
+        s.cadence_filter.reset(t0);
+
+        // Referência de crank_revs calculada de forma independente com a cadência bruta
+        let mut expected_crank_accum = 0.0_f64;
+        let mut expected_cum_cranks = 0_u16;
+        let mut expected_last_event = 0_u16;
+
+        let mut step = |s: &mut InternalState,
+                        dt_ms: u64,
+                        t: &mut Instant,
+                        power: u16,
+                        raw_power: u16,
+                        cad: u8,
+                        spd: f64,
+                        spd_fresh: bool| {
+            let dt = (dt_ms as f64 / 1000.0).clamp(0.0, 2.0);
+            *t += Duration::from_millis(dt_ms);
+            if cad > 0 {
+                expected_crank_accum += (cad as f64 / 60.0) * dt;
+                let whole = expected_crank_accum.floor() as u16;
+                if whole > 0 {
+                    expected_crank_accum -= whole as f64;
+                    expected_cum_cranks = expected_cum_cranks.wrapping_add(whole);
+                    let ticks = ((whole as f64 / (cad as f64 / 60.0)) * 1024.0).round() as u16;
+                    expected_last_event = expected_last_event.wrapping_add(ticks);
+                }
+            }
+            let spd_at = spd_fresh.then_some(*t);
+            let cmd = s.apply_ant_telemetry(power, raw_power, cad, spd, spd_at, true, *t);
+            // Garantia absoluta: potência, cadência e revoluções transmitidas permanecem idênticas
+            assert_eq!(s.power_watts, power);
+            assert_eq!(s.raw_power_watts, raw_power);
+            assert_eq!(s.cadence_rpm, cad);
+            assert_eq!(s.cum_crank_revs, expected_cum_cranks);
+            assert_eq!(s.last_crank_event_1024, expected_last_event);
+            cmd
+        };
+
+        let mut t = t0;
+        // 10 s de pedalada normal a 94 rpm / 200 W / 54.5 km/h
+        for _ in 0..10 {
+            step(&mut s, 1000, &mut t, 200, 200, 94, 54.5, true);
+        }
+        assert_eq!(s.cadence_filter.state(), CadenceFilterState::Normal);
+        let normal_grade = s.trainer_grade_pct;
+
+        // Pico anômalo 202 rpm → telemetria transmitida reporta 202 (sem fabricar), mas física segura ~94 rpm
+        step(&mut s, 1000, &mut t, 204, 200, 202, 54.5, true);
+        assert_eq!(s.cadence_filter.state(), CadenceFilterState::Suspect);
+        assert!((s.trainer_grade_pct - normal_grade).abs() < 0.3);
+
+        // Queda para 0 rpm sob 350 W → Fault, sem parede de +5%
+        for _ in 0..5 {
+            step(&mut s, 1000, &mut t, 350, 350, 0, 54.5, true);
+        }
+        assert_eq!(s.cadence_filter.state(), CadenceFilterState::Fault);
+        assert!((s.trainer_grade_pct - normal_grade).abs() < 0.4);
+
+        // Mesmo durante Fault, troca de marcha virtual e mudança de inclinação respondem IMEDIATAMENTE!
+        let rev_before = s.urgent_tx_rev;
+        let grade_g5 = s.trainer_grade_pct;
+        s.zwift_gear_ratio = ratio_from_gear_index(14);
+        s.mark_urgent_tx();
+        let cmd_shift = s.recompute_physics();
+        assert_eq!(cmd_shift.urgent_rev, rev_before + 1);
+        assert!(
+            cmd_shift.grade_pct > grade_g5 + 1.5,
+            "gear shift must respond immediately during Fault: {grade_g5} -> {}",
+            cmd_shift.grade_pct
+        );
+
+        let grade_flat = cmd_shift.grade_pct;
+        s.zwift_grade_pct = 5.0;
+        s.mark_urgent_tx();
+        let cmd_climb = s.recompute_physics();
+        assert_eq!(cmd_climb.urgent_rev, rev_before + 2);
+        assert!(
+            cmd_climb.grade_pct > grade_flat + 3.0,
+            "grade change must respond immediately during Fault: {grade_flat} -> {}",
+            cmd_climb.grade_pct
         );
     }
 }

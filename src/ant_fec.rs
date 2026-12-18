@@ -85,6 +85,12 @@ pub enum AntEvent {
         raw_power_watts: u16,
         cadence_rpm: u8,
         speed_kmh: f64,
+        /// Instante da última leitura válida de velocidade física (FE-C Page 0x10).
+        /// `None` quando não há leitura válida recente ou o rolo enviou `0xFFFF`.
+        speed_updated_at: Option<Instant>,
+        /// `true` quando a Page 0x19 trouxe avanço real (event_count, potência ou cadência);
+        /// `false` quando o pacote apenas repetiu o buffer congelado do rolo.
+        page19_progressed: bool,
     },
     HrmConnected {
         device_id: u16,
@@ -565,6 +571,8 @@ pub struct Page19Tracker {
     /// Valores reportados (zerados quando o buffer congela).
     power_watts: u16,
     cadence_rpm: u8,
+    /// `true` se o último `update()` trouxe pacote novo real (não repetição de buffer).
+    last_progressed: bool,
 }
 
 impl Page19Tracker {
@@ -591,12 +599,18 @@ impl Page19Tracker {
             zero_glitch_held: false,
             power_watts: 0,
             cadence_rpm: 0,
+            last_progressed: false,
         }
     }
 
     /// Última potência instantânea bruta recebida na Page 0x19 (0 se congelada).
     pub fn raw_power_watts(&self) -> u16 {
         self.raw_power_watts
+    }
+
+    /// Indica se o último pacote Page 0x19 representou leitura nova real (não repetição).
+    pub fn last_progressed(&self) -> bool {
+        self.last_progressed
     }
 
     /// Aplica um pacote e devolve `(potência, cadência)` a reportar.
@@ -612,6 +626,7 @@ impl Page19Tracker {
         let progressed = prev_event_count != Some(page.event_count)
             || pkt_pow != self.packet_power_watts
             || pkt_cad != self.packet_cadence_rpm;
+        self.last_progressed = progressed;
         if progressed {
             let mut resolved_power = pkt_pow;
 
@@ -698,6 +713,7 @@ impl Page19Tracker {
     pub fn forget_event_count(&mut self) {
         self.last_event_count = None;
         self.zero_glitch_held = false;
+        self.last_progressed = false;
     }
 }
 
@@ -1002,6 +1018,8 @@ fn ant_worker_loop(
                     raw_power_watts: power,
                     cadence_rpm: cadence,
                     speed_kmh: speed,
+                    speed_updated_at: Some(Instant::now()),
+                    page19_progressed: true,
                 });
 
                 let want_hrm = hrm_enabled_flag.load(Ordering::Relaxed);
@@ -1524,6 +1542,7 @@ fn run_ant_session(
 
     let mut page19 = Page19Tracker::new(Instant::now());
     let mut latest_speed_kmh: f64 = 0.0;
+    let mut latest_speed_updated_at: Option<Instant> = None;
     let mut stick_watchdog = StickWatchdog::new(Instant::now());
 
     while !simulator_flag.load(Ordering::Relaxed) && !release_usb_flag.load(Ordering::Relaxed) {
@@ -1640,6 +1659,8 @@ fn run_ant_session(
                             if let Some(id) = extended_device_id(&payload)
                                 && id != trainer_device_id {
                                     trainer_device_id = id;
+                                    latest_speed_kmh = 0.0;
+                                    latest_speed_updated_at = None;
                                     if trainer_connected {
                                         let _ = event_tx.send(AntEvent::TrainerConnected {
                                             device_id: trainer_device_id,
@@ -1666,19 +1687,26 @@ fn run_ant_session(
                                 0x10 => {
                                     if let Some(kmh) = decode_fec_page10_speed_kmh(page) {
                                         latest_speed_kmh = kmh;
+                                        latest_speed_updated_at = Some(last_rx_time);
+                                    } else {
+                                        latest_speed_kmh = 0.0;
+                                        latest_speed_updated_at = None;
                                     }
                                 }
                                 // Page 0x19 (25): Specific Trainer / Stationary Bike Data
                                 0x19 => {
+                                    let now = Instant::now();
                                     let decoded = decode_fec_page19(page);
-                                    let (power_watts, cadence_rpm) =
-                                        page19.update(decoded, Instant::now());
+                                    let (power_watts, cadence_rpm) = page19.update(decoded, now);
                                     let raw_power_watts = page19.raw_power_watts();
+                                    let page19_progressed = page19.last_progressed();
                                     let _ = event_tx.send(AntEvent::Telemetry {
                                         power_watts,
                                         raw_power_watts,
                                         cadence_rpm,
                                         speed_kmh: latest_speed_kmh,
+                                        speed_updated_at: latest_speed_updated_at,
+                                        page19_progressed,
                                     });
                                 }
                                 _ => {}
@@ -1744,6 +1772,8 @@ fn run_ant_session(
         // Detecta desconexão se passar > 6s sem pacotes do rolo
         if trainer_connected && last_rx_time.elapsed() > Duration::from_secs(6) {
             trainer_connected = false;
+            latest_speed_kmh = 0.0;
+            latest_speed_updated_at = None;
             tx_sched.clear_in_flight();
             page19.forget_event_count();
             warn!("Sinal do rolo ANT+ perdido (timeout 6s)");
@@ -2464,5 +2494,25 @@ mod edge_case_tests {
         let t_shift = t_ack + Duration::from_millis(70);
         let (_, p_shift) = sched.select_next(cmd, t_shift).expect("urgent shift sends immediately");
         assert_eq!(p_shift[0], 0x33);
+    }
+
+    #[test]
+    fn page19_tracker_reports_last_progressed_false_on_repeated_packet() {
+        let t0 = Instant::now();
+        let mut tracker = Page19Tracker::new(t0);
+        let pkt = decode_fec_page19(&page19(10, 90, 220));
+        let (p1, c1) = tracker.update(pkt, t0);
+        assert_eq!((p1, c1), (220, 90));
+        assert!(tracker.last_progressed());
+
+        // Pacote repetido (buffer congelado do rolo) → last_progressed() = false
+        let (p2, c2) = tracker.update(pkt, t0 + Duration::from_millis(500));
+        assert_eq!((p2, c2), (220, 90));
+        assert!(!tracker.last_progressed());
+
+        // Novo event_count → last_progressed() = true
+        let pkt2 = decode_fec_page19(&page19(11, 90, 220));
+        let _ = tracker.update(pkt2, t0 + Duration::from_millis(1000));
+        assert!(tracker.last_progressed());
     }
 }

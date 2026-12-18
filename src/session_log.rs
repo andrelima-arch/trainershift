@@ -5,6 +5,7 @@
 //! eventos relevantes (trocas de marcha, comandos Zwift/DirCon, status ANT+) para análise
 //! posterior de calibragem e melhorias.
 
+use crate::cadence_filter::CadenceFilterState;
 use crate::config::ControlMode;
 use serde::Serialize;
 use std::fs::{self, File, OpenOptions};
@@ -45,9 +46,13 @@ pub struct SampleRecord {
     pub power: u16,
     pub raw_power: u16,
     pub cadence: u8,
+    pub physics_cadence_rpm: f64,
+    pub cadence_filter_state: CadenceFilterState,
     pub heart_rate_bpm: u8,
     pub hrm_connected: bool,
     pub speed_kmh: f64,
+    pub trainer_speed_kmh: f64,
+    pub trainer_speed_age_ms: Option<u32>,
     pub virtual_gear: u8,
     pub zwift_ratio: f64,
     pub gear_factor: f64,
@@ -421,9 +426,13 @@ mod tests {
             power: 333,
             raw_power: 0,
             cadence: 80,
+            physics_cadence_rpm: 80.5,
+            cadence_filter_state: CadenceFilterState::Normal,
             heart_rate_bpm: 148,
             hrm_connected: true,
             speed_kmh: 32.0,
+            trainer_speed_kmh: 45.2,
+            trainer_speed_age_ms: Some(250),
             virtual_gear: 14,
             zwift_ratio: 2.82,
             gear_factor: 1.0,
@@ -445,6 +454,10 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains("\"raw_power\":0"));
         assert!(text.contains("\"hrm_connected\":true"));
+        assert!(text.contains("\"physics_cadence_rpm\":80.5"));
+        assert!(text.contains("\"cadence_filter_state\":\"normal\""));
+        assert!(text.contains("\"trainer_speed_kmh\":45.2"));
+        assert!(text.contains("\"trainer_speed_age_ms\":250"));
         fs::remove_dir_all(&dir).ok();
     }
 }
