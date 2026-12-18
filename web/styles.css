@@ -1672,6 +1672,16 @@ kbd {
   height: 16px;
 }
 
+.hud-options, .hud-options label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.hud-options { gap: 10px 16px; }
+#btnHud { white-space: nowrap; }
+
 .settings-form {
   display: flex;
   flex-direction: column;

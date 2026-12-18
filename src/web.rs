@@ -29,6 +29,10 @@ pub struct WebState {
 pub fn router(state: WebState) -> Router {
     Router::new()
         .route("/", get(serve_index))
+        .route(
+            "/hud",
+            get(|| async { axum::response::Html(include_str!("../web/hud.html")) }),
+        )
         .route("/styles.css", get(serve_css))
         .route("/app.js", get(serve_js))
         .route("/ws", get(ws_handler))

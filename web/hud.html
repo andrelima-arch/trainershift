@@ -1,0 +1,66 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>ZwiftANT HUD</title>
+<style>
+  body { margin:0; display:flex; justify-content:center; align-items:end; height:100vh;
+    font:600 11px "Segoe UI",sans-serif; color:#dee8f0; text-shadow:0 1px 4px #000; }
+  main { display:grid; grid-auto-flow:column; gap:8px 20px; padding:11px 18px;
+    border-radius:12px; background:rgb(10 17 26 / var(--alpha,55%)); }
+  main.compact { grid-auto-flow:row; grid-template-columns:repeat(2,auto); }
+  section { min-width:78px; white-space:nowrap; }
+  span { display:block; text-transform:uppercase; }
+  b { font-size:26px; font-variant-numeric:tabular-nums; color:white; margin-right:4px; }
+  section:nth-child(3) b { color:#ff8498; }
+  section:nth-child(4) b { color:#61d8ff; }
+  section:nth-child(5) b { color:#ffb36b; }
+</style>
+<main>
+  <section><span></span><b>—</b>W</section>
+  <section><span></span><b>—</b>rpm</section>
+  <section><span></span><b>—</b>bpm</section>
+  <section><span></span><b>—</b>/24</section>
+  <section><span></span><b>—</b>%</section>
+  <section hidden><span></span><b>—</b></section>
+</main>
+<script>
+  const panel = document.querySelector("main");
+  const cells = [...panel.children];
+  function configure() {
+    const pt = localStorage.getItem("zwiftant-lang") === "pt";
+    const labels = pt ? ["Potência","Cadência","FC","Marcha","Inclinação","W/kg"]
+                      : ["Power","Cadence","HR","Gear","Grade","W/kg"];
+    let options;
+    try { options = JSON.parse(localStorage.getItem("zwiftant-hud")); } catch {}
+    panel.classList.toggle("compact", options?.layout === "compact");
+    panel.style.setProperty("--alpha", (options?.alpha ?? 55) + "%");
+    cells.forEach((cell, i) => {
+      cell.firstElementChild.textContent = labels[i];
+      cell.hidden = !(options?.fields?.[i] ?? (i < 5));
+    });
+  }
+  configure();
+  window.addEventListener("storage", configure);
+
+  function display({devices: d, telemetry: t} = {}) {
+    const ride = d?.trainer_connected && t;
+    const values = [
+      ride ? t.power_watts : null,
+      ride ? t.cadence_rpm : null,
+      d?.hrm_connected && t?.heart_rate_bpm > 0 ? t.heart_rate_bpm : null,
+      t?.virtual_gear >= 1 && t.virtual_gear <= 24 ? t.virtual_gear : null,
+      d?.zwift_connected && Number.isFinite(t?.zwift_grade_pct)
+        ? (t.zwift_grade_pct > 0 ? "+" : "") + t.zwift_grade_pct.toFixed(1) : null,
+      ride && t.rider_weight_kg > 0 ? (t.power_watts / t.rider_weight_kg).toFixed(2) : null,
+    ];
+    cells.forEach((cell, i) => { cell.lastElementChild.textContent = values[i] ?? "—"; });
+  }
+  function connect() {
+    const socket = new WebSocket("ws://" + location.host + "/ws");
+    socket.onmessage = event => display(JSON.parse(event.data));
+    socket.onclose = () => {
+      display();
+      setTimeout(connect, 1500);
+    };
+  }
+  connect();
+</script>

@@ -30,6 +30,12 @@ Use as **24 marchas virtuais nativas do Zwift** em qualquer **smart trainer ANT+
 
 ---
 
+### HUD opcional no Windows
+
+No cartão de telemetria, clique em **Mostrar HUD** e minimize o ZwiftANT. A sobreposição fica no monitor da janela principal e deixa os cliques passarem para o jogo. Em **Configurações → HUD**, escolha a barra discreta ou o painel compacto, as métricas e a opacidade. **Ocultar HUD** encerra a janela e a conexão de leitura.
+
+Se a tela cheia exclusiva cobrir o HUD, use o modo janela ou janela sem bordas. Métricas de sensores pareados diretamente com o MyWhoosh podem ficar indisponíveis no ZwiftANT.
+
 ## Mais detalhes
 
 <details>

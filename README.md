@@ -30,6 +30,12 @@ Use **Zwift's 24 native virtual gears** on any **ANT+ FE-C smart trainer** on Wi
 
 ---
 
+### Optional Windows HUD
+
+Click **Show HUD** on the telemetry card and minimize ZwiftANT. The overlay stays on the main window's monitor and passes clicks through to the game. Choose the bar or compact layout, metrics and opacity in **Settings → HUD**. **Hide HUD** closes the overlay and its read-only connection.
+
+If exclusive fullscreen covers the HUD, use windowed or borderless mode. Metrics from sensors paired directly with MyWhoosh may be unavailable to ZwiftANT.
+
 ## More Details
 
 <details>
