@@ -32,6 +32,10 @@ Use **Zwift's 24 native virtual gears** on any **ANT+ FE-C smart trainer** on Wi
 
 ### Optional Windows HUD
 
+Enable **Map**, **Elevation** and **Climb** independently under **Settings → Route · HUD**. Expand each panel’s options to select fields, size, opacity and map zoom. Click **Show HUD** and drag each unlocked window. Preferences are saved automatically. To try a previous ride, select **Replay** and an archived log with checkpoints. Replay runs at 10× in the route panels only. Switch back to **Live** for your ride.
+
+The panels read checkpoints from `Documents/Zwift/Logs/Log.txt` and nine archived logs for replay. For a custom location, set `ZWIFTANT_ZWIFT_DIR` to the folder containing `Logs`. Lap position is estimated from checkpoint fraction and the previous split. Lead-ins, turns, stops and uneven spacing can affect accuracy. Position expires after 90 seconds without a checkpoint. Grade and ascent use offline [zwift-data 2.2.1](https://github.com/andipaetzold/zwift-data) profiles (MIT). Climbs require at least 250 m, 10 m elevation gain and 2% average grade. Routes without profiles show no metrics. No screen capture or trainer commands are involved.
+
 Click **Show HUD** on the telemetry card. Drag anywhere on the bar or compact panel to move it. Choose the layout, metrics and opacity in **Settings → HUD**. Enable **Lock position** to pass clicks through to the game. Disable it to move the HUD again.
 
 The HUD stays visible when you minimize ZwiftANT. **Hide HUD** closes the overlay and its read-only connection. Showing it again during the same session restores its last position.

@@ -12,6 +12,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
+mod route_logs;
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const STYLES_CSS: &str = include_str!("../web/styles.css");
@@ -35,6 +36,29 @@ pub fn router(state: WebState) -> Router {
         )
         .route("/styles.css", get(serve_css))
         .route("/app.js", get(serve_js))
+        .route(
+            "/routes.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "application/javascript; charset=utf-8")],
+                    include_str!("../web/routes.js"),
+                )
+            }),
+        )
+        .route(
+            "/routes.json",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "application/json")],
+                    include_str!("../web/routes.json"),
+                )
+            }),
+        )
+        .route(
+            "/route-panel",
+            get(|| async { axum::response::Html(include_str!("../web/route-panel.html")) }),
+        )
+        .route("/api/route-log/{slot}", get(route_logs::timeline))
         .route("/ws", get(ws_handler))
         .route("/api/state", get(api_state))
         .route("/api/logs", get(api_logs))

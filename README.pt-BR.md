@@ -32,6 +32,10 @@ Use as **24 marchas virtuais nativas do Zwift** em qualquer **smart trainer ANT+
 
 ### HUD opcional no Windows
 
+Em **Configurações → Percurso · HUD**, ative Mapa, Altimetria e Subida separadamente. Expanda as opções de cada painel para escolher campos, tamanho, opacidade e zoom do mapa. Clique em **Mostrar HUD** e arraste cada janela com a posição destravada. As preferências são automáticas. Para testar sem pedalar, escolha **Reprodução** e o número de um log antigo com checkpoints. A reprodução roda a 10× apenas nesses painéis. Volte para **Ao vivo** para acompanhar o pedal.
+
+Os painéis leem os checkpoints de `Documentos/Zwift/Logs/Log.txt` e os nove logs anteriores para reprodução. Para outro local, defina `ZWIFTANT_ZWIFT_DIR` com a pasta que contém `Logs`. A posição por volta é estimada pela fração de checkpoints e pelo tempo do trecho anterior. Entradas, desvios, paradas e espaçamento irregular podem afetar a precisão. Após 90 segundos sem checkpoint a posição expira. Inclinação e ganho vêm do perfil offline de [zwift-data 2.2.1](https://github.com/andipaetzold/zwift-data) (MIT). O assistente considera trechos de pelo menos 250 m, 10 m de ganho e média de 2%. Rotas sem perfil não exibem métricas. A leitura independe da imagem do jogo e não envia comandos ao rolo.
+
 No cartão de telemetria, clique em **Mostrar HUD**. Arraste a barra ou o painel compacto pelo corpo das métricas. Em **Configurações → HUD**, escolha o formato, as métricas e a opacidade. Ative **Travar posição** para passar os cliques ao jogo. Desative para mover novamente.
 
 O HUD continua visível ao minimizar o ZwiftANT. **Ocultar HUD** encerra a janela e a conexão de leitura. Ao mostrar novamente na mesma sessão, o HUD retorna à última posição.

@@ -1720,6 +1720,8 @@ if (window.zwiftAntDesktop && window.ipc) {
     }));
   });
   window.setHudState = (visible, failed) => {
+    window.routeHudVisible = visible;
+    window.updateRouteHud?.();
     button.dataset.i18n = visible ? "hudHide" : "hudShow";
     button.textContent = t(button.dataset.i18n);
     button.setAttribute("aria-pressed", String(visible));
@@ -1732,6 +1734,9 @@ if (window.zwiftAntDesktop && window.ipc) {
   };
   button.classList.remove("hidden");
   settings.classList.remove("hidden");
+  const routes = document.createElement("script");
+  routes.src = "/routes.js";
+  document.head.append(routes);
   window.ipc.postMessage("hud:status");
 }
 
