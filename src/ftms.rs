@@ -89,6 +89,17 @@ pub fn ftms_feature_bytes() -> [u8; 8] {
     out
 }
 
+/// Fitness Machine Feature (0x2ACC) com suporte a Heart Rate Measurement (bit 10)
+/// para o perfil FTMS puro (MyWhoosh).
+pub fn ftms_feature_bytes_with_hr() -> [u8; 8] {
+    let machine_features: u32 = (1 << 1) | (1 << 10) | (1 << 14);
+    let target_features: u32 = (1 << 2) | (1 << 13);
+    let mut out = [0u8; 8];
+    out[0..4].copy_from_slice(&machine_features.to_le_bytes());
+    out[4..8].copy_from_slice(&target_features.to_le_bytes());
+    out
+}
+
 /// Supported Resistance Level Range (0x2AD6): min=0, max=1000 (0.1 resolution = 100.0), inc=5 (0.5)
 pub fn supported_resistance_range_bytes() -> [u8; 6] {
     let mut out = [0u8; 6];
@@ -116,15 +127,29 @@ pub fn cp_feature_bytes() -> [u8; 4] {
 /// Flags: bit 0 = 0 (Instantaneous Speed present), bit 2 = 1 (Instantaneous Cadence present), bit 6 = 1 (Instantaneous Power present)
 /// -> flags = 0x0044
 pub fn encode_indoor_bike_data(speed_kmh: f64, cadence_rpm: f64, power_watts: i16) -> Vec<u8> {
-    let flags: u16 = 0x0044;
+    encode_indoor_bike_data_with_hr(speed_kmh, cadence_rpm, power_watts, None)
+}
+
+/// Indoor Bike Data (0x2AD2) com campo opcional de Heart Rate (bit 9 = 0x0200, UINT8 bpm).
+pub fn encode_indoor_bike_data_with_hr(
+    speed_kmh: f64,
+    cadence_rpm: f64,
+    power_watts: i16,
+    heart_rate_bpm: Option<u8>,
+) -> Vec<u8> {
+    let hr = heart_rate_bpm.filter(|&b| b > 0);
+    let flags: u16 = if hr.is_some() { 0x0244 } else { 0x0044 };
     let speed_raw = (speed_kmh.max(0.0) * 100.0).round().min(u16::MAX as f64) as u16;
     let cadence_raw = (cadence_rpm.max(0.0) * 2.0).round().min(u16::MAX as f64) as u16;
 
-    let mut out = Vec::with_capacity(8);
+    let mut out = Vec::with_capacity(if hr.is_some() { 9 } else { 8 });
     out.extend_from_slice(&flags.to_le_bytes());
     out.extend_from_slice(&speed_raw.to_le_bytes());
     out.extend_from_slice(&cadence_raw.to_le_bytes());
     out.extend_from_slice(&power_watts.to_le_bytes());
+    if let Some(bpm) = hr {
+        out.push(bpm);
+    }
     out
 }
 
@@ -227,6 +252,32 @@ mod tests {
         assert_eq!(u16::from_le_bytes([pkt[2], pkt[3]]), 3250);
         assert_eq!(u16::from_le_bytes([pkt[4], pkt[5]]), 180);
         assert_eq!(i16::from_le_bytes([pkt[6], pkt[7]]), 220);
+    }
+
+    #[test]
+    fn indoor_bike_data_with_hr_layout() {
+        let base = encode_indoor_bike_data(32.5, 90.0, 220);
+        assert_eq!(encode_indoor_bike_data_with_hr(32.5, 90.0, 220, None), base);
+        assert_eq!(encode_indoor_bike_data_with_hr(32.5, 90.0, 220, Some(0)), base);
+
+        let pkt = encode_indoor_bike_data_with_hr(32.5, 90.0, 220, Some(152));
+        assert_eq!(pkt.len(), 9);
+        assert_eq!(u16::from_le_bytes([pkt[0], pkt[1]]), 0x0244);
+        assert_eq!(&pkt[2..8], &base[2..8]);
+        assert_eq!(pkt[8], 152);
+    }
+
+    #[test]
+    fn feature_bytes_with_hr_sets_heart_rate_bit_only_in_hr_variant() {
+        let std_f = ftms_feature_bytes();
+        let hr_f = ftms_feature_bytes_with_hr();
+        let std_machine = u32::from_le_bytes([std_f[0], std_f[1], std_f[2], std_f[3]]);
+        let hr_machine = u32::from_le_bytes([hr_f[0], hr_f[1], hr_f[2], hr_f[3]]);
+        assert_eq!(std_machine & (1 << 10), 0);
+        assert_ne!(hr_machine & (1 << 10), 0);
+        assert_ne!(hr_machine & (1 << 1), 0);
+        assert_ne!(hr_machine & (1 << 14), 0);
+        assert_eq!(&std_f[4..8], &hr_f[4..8]);
     }
 
     #[test]

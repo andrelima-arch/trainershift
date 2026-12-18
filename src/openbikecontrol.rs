@@ -36,6 +36,9 @@ pub const BATTERY_UNKNOWN: u8 = 0xFF;
 
 /// Limite máximo do buffer de recepção TCP para proteção contra streams malformados.
 const MAX_RX_BUFFER_BYTES: usize = 4096;
+/// Intervalo de heartbeat periódico `0x02` (spec OpenBikeControl recomenda 30–60 s).
+pub const OBC_STATUS_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(20);
+const OBC_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// IDs padronizados de botões no protocolo OpenBikeControl.
 pub mod button_id {
@@ -619,6 +622,13 @@ impl Drop for ClientDisconnectGuard {
     }
 }
 
+async fn write_frame_with_timeout(stream: &mut TcpStream, bytes: &[u8]) -> bool {
+    matches!(
+        tokio::time::timeout(OBC_WRITE_TIMEOUT, stream.write_all(bytes)).await,
+        Ok(Ok(()))
+    )
+}
+
 async fn handle_client(
     client_id: u64,
     mut stream: TcpStream,
@@ -627,15 +637,23 @@ async fn handle_client(
     current_status: Arc<RwLock<ObcDeviceStatus>>,
     mut shutdown_rx: broadcast::Receiver<()>,
 ) {
-    // Envia status inicial (0x02) logo após a conexão TCP
+    // Envia status inicial (0x02) com connected=0x01: a ponte OpenBikeControl está ativa e pronta
+    // mesmo que o Zwift Play BLE seja acordado segundos depois pelo ciclista.
     let initial = *current_status.read().await;
-    let init_bytes = encode_device_status(initial);
-    if stream.write_all(&init_bytes).await.is_err() {
+    let init_bytes = encode_device_status(ObcDeviceStatus {
+        battery_pct: initial.battery_pct,
+        connected: true,
+    });
+    if !write_frame_with_timeout(&mut stream, &init_bytes).await {
         return;
     }
 
     let mut parser = ObcStreamParser::new();
     let mut rx_buf = [0u8; 512];
+    let mut heartbeat = tokio::time::interval_at(
+        tokio::time::Instant::now() + OBC_STATUS_HEARTBEAT_INTERVAL,
+        OBC_STATUS_HEARTBEAT_INTERVAL,
+    );
 
     loop {
         tokio::select! {
@@ -643,6 +661,17 @@ async fn handle_client(
             _ = shutdown_rx.recv() => {
                 let _ = stream.shutdown().await;
                 break;
+            }
+            _ = heartbeat.tick() => {
+                let st = *current_status.read().await;
+                let hb_bytes = encode_device_status(ObcDeviceStatus {
+                    battery_pct: st.battery_pct,
+                    connected: true,
+                });
+                if !write_frame_with_timeout(&mut stream, &hb_bytes).await {
+                    debug!("OpenBikeControl cliente #{} falhou no heartbeat TCP", client_id);
+                    break;
+                }
             }
             read_res = stream.read(&mut rx_buf) => {
                 match read_res {
@@ -668,7 +697,7 @@ async fn handle_client(
             out_res = outbound_rx.recv() => {
                 match out_res {
                     Ok(ObcOutboundFrame(bytes)) => {
-                        if !bytes.is_empty() && stream.write_all(&bytes).await.is_err() {
+                        if !bytes.is_empty() && !write_frame_with_timeout(&mut stream, &bytes).await {
                             break;
                         }
                     }
@@ -955,6 +984,36 @@ mod tests {
         c2.read_exact(&mut buf).await.expect("init status 2");
         assert_eq!(buf, [0x02, 80, 0x01]);
         drop(c2);
+        drop(handle);
+    }
+
+    #[tokio::test]
+    async fn initial_status_always_reports_bridge_connected_even_before_ble_controller() {
+        let (ev_tx, _ev_rx) = mpsc::unbounded_channel();
+        let (out_tx, _) = broadcast::channel(8);
+        // Mesmo com ObcDeviceStatus::default() (BLE ainda idle), a ponte OBC está pronta (0x01)
+        let status = Arc::new(RwLock::new(ObcDeviceStatus::default()));
+
+        let handle = start_openbikecontrol_server(
+            "ZwiftANT Play Bridge".into(),
+            ev_tx,
+            out_tx,
+            status,
+            false,
+        )
+        .await
+        .expect("server starts");
+
+        let mut client = TcpStream::connect(("127.0.0.1", handle.port))
+            .await
+            .expect("connects");
+        let mut init = [0u8; 3];
+        tokio::time::timeout(Duration::from_secs(2), client.read_exact(&mut init))
+            .await
+            .expect("reads init")
+            .expect("3 bytes");
+        assert_eq!(init, [0x02, BATTERY_UNKNOWN, 0x01]);
+        drop(client);
         drop(handle);
     }
 }
