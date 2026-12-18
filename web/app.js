@@ -41,6 +41,9 @@ const I18N = {
     tabCockpitTitle: "Cockpit (Tecla 1)",
     tabLogsTitle: "Logs em tempo real (Tecla 2)",
     initializing: "Inicializando...",
+    hudShow: "Mostrar HUD", hudHide: "Ocultar HUD", hudError: "Não foi possível abrir o HUD.",
+    hudBar: "Barra discreta", hudCompact: "Compacto", hudAlpha: "Opacidade",
+    hudGear: "Marcha", hudGrade: "Inclinação",
     recordBtnTitle: "Gravar log de treino em JSONL (Tecla L)",
     recordWorkout: "Gravar Treino",
     langBtnTitle: "Alternar idioma (PT / EN)",
@@ -211,6 +214,9 @@ const I18N = {
     tabCockpitTitle: "Cockpit (Key 1)",
     tabLogsTitle: "Live logs (Key 2)",
     initializing: "Starting...",
+    hudShow: "Show HUD", hudHide: "Hide HUD", hudError: "Could not open the HUD.",
+    hudBar: "Discrete bar", hudCompact: "Compact", hudAlpha: "Opacity",
+    hudGear: "Gear", hudGrade: "Grade",
     recordBtnTitle: "Record workout log to JSONL (Key L)",
     recordWorkout: "Record Ride",
     langBtnTitle: "Switch language (EN / PT)",
@@ -1686,6 +1692,43 @@ window.addEventListener("keydown", (e) => {
 });
 
 // Inicialização
+if (window.zwiftAntDesktop && window.ipc) {
+  const button = el("btnHud");
+  const settings = el("hudSettings");
+  const fields = [...settings.querySelectorAll('input[type="checkbox"]')];
+  const key = "zwiftant-hud";
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (saved?.layout === "compact") el("hudLayout").value = "compact";
+    if (Number.isFinite(saved?.alpha)) el("hudAlpha").value = saved.alpha;
+    if (saved?.fields?.length === fields.length && saved.fields.some(Boolean)) {
+      fields.forEach((box, i) => { box.checked = saved.fields[i]; });
+    }
+  } catch { /* Fall back to the default bar. */ }
+  settings.addEventListener("input", (event) => {
+    if (!fields.some(box => box.checked)) event.target.checked = true;
+    localStorage.setItem(key, JSON.stringify({
+      layout: el("hudLayout").value,
+      alpha: Number(el("hudAlpha").value),
+      fields: fields.map(box => box.checked),
+    }));
+  });
+  window.setHudState = (visible, failed) => {
+    button.dataset.i18n = visible ? "hudHide" : "hudShow";
+    button.textContent = t(button.dataset.i18n);
+    button.setAttribute("aria-pressed", String(visible));
+    button.disabled = false;
+    if (failed) window.alert(t("hudError"));
+  };
+  button.onclick = () => {
+    button.disabled = true;
+    window.ipc.postMessage(button.dataset.i18n === "hudHide" ? "hud:hide" : "hud:show");
+  };
+  button.classList.remove("hidden");
+  settings.classList.remove("hidden");
+  window.ipc.postMessage("hud:status");
+}
+
 updateSliderVisual(1.0);
 renderPowerWave([]);
 fetchState();

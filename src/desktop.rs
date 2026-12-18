@@ -8,9 +8,9 @@ use anyhow::{Context, Result};
 use std::path::PathBuf;
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoop};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopWindowTarget};
 use tao::platform::run_return::EventLoopExtRunReturn;
-use tao::window::{Icon, WindowBuilder};
+use tao::window::{Icon, Window, WindowBuilder};
 use wry::{WebContext, WebViewBuilder};
 
 #[cfg(target_os = "windows")]
@@ -94,8 +94,7 @@ fn build_app_icon() -> Option<Icon> {
             let nx = (fx - 18.0) / 28.0; // 0..1
             let ny = (fy - 18.0) / 28.0; // 0..1
             let in_bounds = (0.0..=1.0).contains(&nx) && (0.0..=1.0).contains(&ny);
-            let is_z = in_bounds
-                && (ny <= 0.21 || ny >= 0.79 || ((1.0 - nx) - ny).abs() <= 0.16);
+            let is_z = in_bounds && (ny <= 0.21 || ny >= 0.79 || ((1.0 - nx) - ny).abs() <= 0.16);
 
             let idx = (y * SIZE + x) * 4;
             if is_z {
@@ -116,7 +115,9 @@ fn build_app_icon() -> Option<Icon> {
 
 fn webview_data_dir() -> PathBuf {
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-        let dir = PathBuf::from(local_app_data).join("ZwiftANT").join("WebView2");
+        let dir = PathBuf::from(local_app_data)
+            .join("ZwiftANT")
+            .join("WebView2");
         let _ = std::fs::create_dir_all(&dir);
         return dir;
     }
@@ -136,7 +137,8 @@ pub fn hide_console_if_standalone() {
 pub fn run_desktop_window(ui_port: u16) -> Result<()> {
     hide_console_if_standalone();
 
-    let mut event_loop = EventLoop::new();
+    let mut event_loop = EventLoopBuilder::<HudCommand>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
 
     let mut builder = WindowBuilder::new()
         .with_title(WINDOW_TITLE)
@@ -155,24 +157,136 @@ pub fn run_desktop_window(ui_port: u16) -> Result<()> {
     let mut web_context = WebContext::new(Some(webview_data_dir()));
     let url = format!("http://127.0.0.1:{}", ui_port);
 
-    let _webview = WebViewBuilder::new_with_web_context(&mut web_context)
+    let webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_url(&url)
+        .with_initialization_script("window.zwiftAntDesktop = true;")
+        .with_ipc_handler(move |request| {
+            if let Some(command) = hud_command(&request.uri().to_string(), ui_port, request.body())
+            {
+                let _ = proxy.send_event(command);
+            }
+        })
         .with_background_color((228, 235, 245, 255))
         .with_devtools(cfg!(debug_assertions))
         .build(&window)
         .context("Falha ao inicializar WebView2 para a interface gráfica")?;
 
-    event_loop.run_return(move |event, _, control_flow| {
+    let mut hud = None;
+    event_loop.run_return(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
-
-        if let Event::WindowEvent {
-            event: WindowEvent::CloseRequested,
-            ..
-        } = event
-        {
-            *control_flow = ControlFlow::Exit;
+        let command = match event {
+            Event::UserEvent(command) => command,
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                if window_id == window.id() {
+                    hud = None;
+                    *control_flow = ControlFlow::Exit;
+                    return;
+                }
+                HudCommand::Hide
+            }
+            _ => return,
+        };
+        let mut failed = false;
+        match command {
+            HudCommand::Show if hud.is_none() => {
+                match open_hud(target, &window, &mut web_context, &url) {
+                    Ok(overlay) => hud = Some(overlay),
+                    Err(error) => {
+                        tracing::warn!("HUD: {error:#}");
+                        failed = true;
+                    }
+                }
+            }
+            // Drop WebView first, then the native window. No hidden socket or timer.
+            HudCommand::Hide => hud = None,
+            _ => {}
         }
+        let _ = webview.evaluate_script(&format!(
+            "window.setHudState?.({}, {failed})",
+            hud.is_some()
+        ));
     });
 
     Ok(())
+}
+
+#[derive(Debug, PartialEq)]
+enum HudCommand {
+    Show,
+    Hide,
+    Status,
+}
+
+fn hud_command(origin: &str, port: u16, body: &str) -> Option<HudCommand> {
+    if origin.trim_end_matches('/') != format!("http://127.0.0.1:{port}") {
+        return None;
+    }
+    match body {
+        "hud:show" => Some(HudCommand::Show),
+        "hud:hide" => Some(HudCommand::Hide),
+        "hud:status" => Some(HudCommand::Status),
+        _ => None,
+    }
+}
+
+fn open_hud(
+    target: &EventLoopWindowTarget<HudCommand>,
+    main: &Window,
+    context: &mut WebContext,
+    url: &str,
+) -> Result<(wry::WebView, Window)> {
+    let monitor = main
+        .current_monitor()
+        .or_else(|| main.primary_monitor())
+        .context("Monitor indisponível")?;
+    let scale = monitor.scale_factor();
+    let size = monitor.size().to_logical::<f64>(scale);
+    let pos = monitor.position().to_logical::<f64>(scale);
+    let width = size.width.min(720.);
+    let builder = WindowBuilder::new()
+        .with_title("ZwiftANT HUD")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_always_on_top(true)
+        .with_focused(false)
+        .with_focusable(false)
+        .with_resizable(false)
+        .with_visible(false)
+        .with_inner_size(LogicalSize::new(width, 230.))
+        .with_position(tao::dpi::LogicalPosition::new(
+            pos.x + (size.width - width) / 2.,
+            pos.y + size.height - 300.,
+        ));
+    #[cfg(target_os = "windows")]
+    let builder = {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        builder.with_skip_taskbar(true)
+    };
+    let window = builder.build(target)?;
+    window.set_ignore_cursor_events(true)?;
+    let view = WebViewBuilder::new_with_web_context(context)
+        .with_url(format!("{url}/hud"))
+        .with_transparent(true)
+        .with_focused(false)
+        .build(&window)?;
+    window.set_visible(true);
+    Ok((view, window))
+}
+
+#[test]
+fn hud_only_accepts_desktop_commands_from_current_local_page() {
+    let root = "http://127.0.0.1:7878/";
+    assert_eq!(hud_command(root, 7878, "hud:show"), Some(HudCommand::Show));
+    assert_eq!(hud_command(root, 7878, "hud:hide"), Some(HudCommand::Hide));
+    assert_eq!(
+        hud_command(root, 7878, "hud:status"),
+        Some(HudCommand::Status)
+    );
+    assert_eq!(hud_command(root, 7879, "hud:show"), None);
+    assert_eq!(hud_command(root, 7878, "shift"), None);
+    assert_eq!(hud_command("https://example.org", 7878, "hud:show"), None);
 }

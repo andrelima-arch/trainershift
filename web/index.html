@@ -334,6 +334,7 @@
             <span class="eyebrow" data-i18n="eyebrowRealtime">Real Time · 60s</span>
             <h2 data-i18n="titleTelemetry">Telemetry &amp; Resistance</h2>
           </div>
+          <button type="button" id="btnHud" class="soft-action-btn hidden" data-i18n="hudShow">Show HUD</button>
           <span id="powerPeakBadge" class="soft-chip">Peak 0 W</span>
         </div>
 
@@ -562,6 +563,29 @@
         </div>
 
         <form id="settingsForm" class="settings-form">
+          <div id="hudSettings" class="settings-section hidden">
+            <div class="settings-section-head">
+              <span class="micro-label">HUD</span>
+              <span class="soft-chip chip-live" data-i18n="badgeLive">Live</span>
+            </div>
+            <div class="hud-options">
+              <select id="hudLayout" aria-label="HUD">
+                <option value="bar" data-i18n="hudBar">Discrete bar</option>
+                <option value="compact" data-i18n="hudCompact">Compact</option>
+              </select>
+              <label><span data-i18n="hudAlpha">Opacity</span>
+                <input type="range" min="0" max="100" value="55" id="hudAlpha">
+              </label>
+            </div>
+            <div class="hud-options">
+              <label><input type="checkbox" checked><span data-i18n="metricPower">Power</span></label>
+              <label><input type="checkbox" checked><span data-i18n="metricCadence">Cadence</span></label>
+              <label><input type="checkbox" checked><span data-i18n="metricHr">Heart rate</span></label>
+              <label><input type="checkbox" checked><span data-i18n="hudGear">Gear</span></label>
+              <label><input type="checkbox" checked><span data-i18n="hudGrade">Grade</span></label>
+              <label><input type="checkbox">W/kg</label>
+            </div>
+          </div>
           <!-- Section 1: Trainer Grade Limits (live) -->
           <div class="settings-section">
             <div class="settings-section-head">
