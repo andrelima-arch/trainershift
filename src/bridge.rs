@@ -1064,11 +1064,12 @@ impl Bridge {
                         let mut s = state_loop.write().await;
                         match ev {
                             BleShifterEvent::Status { state: st, device_name, error } => {
-                                let connected_now = st == "connected";
                                 s.apply_ble_status(st, device_name, error);
+                                // A ponte OpenBikeControl permanece online (`connected: true`) para
+                                // que o MyWhoosh não derrube a sessão quando o BLE é reconectado.
                                 let new_status = ObcDeviceStatus {
                                     battery_pct: s.mywhoosh.controller_battery_pct,
-                                    connected: connected_now,
+                                    connected: true,
                                 };
                                 *obc_status_loop.write().await = new_status;
                                 if s.config.platform_mode == PlatformMode::Mywhoosh {
@@ -1081,7 +1082,7 @@ impl Bridge {
                                 s.mywhoosh.controller_battery_pct = Some(pct);
                                 let new_status = ObcDeviceStatus {
                                     battery_pct: Some(pct),
-                                    connected: s.ble_controller_state == "connected",
+                                    connected: true,
                                 };
                                 *obc_status_loop.write().await = new_status;
                                 if s.config.platform_mode == PlatformMode::Mywhoosh {
@@ -1111,6 +1112,9 @@ impl Bridge {
                                     s.push_log(format!("BLE {} Marcha local {}", arrow, gear_now));
                                 }
                                 if let Some(label) = mapped.action_label {
+                                    if !label.starts_with("Brake") {
+                                        s.push_log(format!("OBC → {}", label));
+                                    }
                                     s.mywhoosh.last_action = Some(label);
                                 }
                             }

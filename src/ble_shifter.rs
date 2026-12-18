@@ -17,7 +17,7 @@ use btleplug::platform::{Manager, Peripheral};
 use futures::StreamExt;
 use serde::Serialize;
 use std::future::Future;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot, watch};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
@@ -633,6 +633,9 @@ async fn run_ble_connect_and_listen(
     };
 
     let mut prev_state = ZwiftControllerState::default();
+    let mut last_rx = Instant::now();
+    let mut watchdog = tokio::time::interval(Duration::from_secs(10));
+    watchdog.tick().await;
 
     loop {
         tokio::select! {
@@ -641,6 +644,28 @@ async fn run_ble_connect_and_listen(
                 cleanup_peripheral(&peripheral, Some(&async_char)).await;
                 return Ok(SessionEnd::Cancelled);
             }
+            _ = watchdog.tick() => {
+                // Zwift Play envia keepalive 0x15 a cada ~1-2s; em silêncio >= 15s, checa se
+                // o link WinRT BLE caiu sem fechar o stream de notificações.
+                if last_rx.elapsed() >= Duration::from_secs(15) {
+                    match tokio::time::timeout(BLE_OP_TIMEOUT, peripheral.is_connected()).await {
+                        Ok(Ok(false)) => {
+                            warn!(
+                                "Controle BLE '{}' desconectou silenciosamente (watchdog WinRT)",
+                                target_name
+                            );
+                            break;
+                        }
+                        Ok(Err(err)) => {
+                            debug!("Watchdog BLE is_connected erro: {}", err);
+                        }
+                        Err(_) => {
+                            warn!("Timeout no watchdog BLE is_connected() para '{}'", target_name);
+                        }
+                        Ok(Ok(true)) => {}
+                    }
+                }
+            }
             maybe_data = notifications.next() => {
                 let Some(data) = maybe_data else {
                     break;
@@ -648,6 +673,7 @@ async fn run_ble_connect_and_listen(
                 if data.uuid != CHAR_ZWIFT_ASYNC || data.value.is_empty() {
                     continue;
                 }
+                last_rx = Instant::now();
                 debug!("BLE Zwift RX: {:02x?}", data.value);
 
                 // Decodifica notificação completa de Zwift Click (opcode 0x37) ou Play/Ride (0x23)

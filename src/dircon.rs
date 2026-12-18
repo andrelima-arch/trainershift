@@ -100,6 +100,7 @@ struct ServiceDef {
 }
 
 struct GattTable {
+    profile: DirConProfile,
     services: Vec<ServiceDef>,
     char_map: HashMap<Uuid, CharDef>,
 }
@@ -200,7 +201,10 @@ impl GattTable {
                     CharDef {
                         uuid: CHAR_FTMS_FEATURE,
                         props: PROP_READ,
-                        read_value: ftms_feature_bytes().to_vec(),
+                        read_value: match profile {
+                            DirConProfile::ZwiftVirtualShifting => ftms_feature_bytes().to_vec(),
+                            DirConProfile::FtmsOnly => ftms_feature_bytes_with_hr().to_vec(),
+                        },
                     },
                     CharDef {
                         uuid: CHAR_INDOOR_BIKE_DATA,
@@ -291,7 +295,11 @@ impl GattTable {
             }
         }
 
-        Self { services, char_map }
+        Self {
+            profile,
+            services,
+            char_map,
+        }
     }
 }
 
@@ -658,6 +666,7 @@ async fn handle_client(
     // Task de envio de notificações periódicas (FTMS, Cycling Power, Heart Rate, Zwift HubRidingData)
     let sub_clone = Arc::clone(&subscribed);
     let notify_tx = out_tx.clone();
+    let profile = gatt.profile;
     let _telemetry_task = AbortOnDrop(tokio::spawn(async move {
         let mut unknown1_counter: u32 = 0;
         let mut hr_tick_div: u8 = 0;
@@ -667,10 +676,18 @@ async fn handle_client(
                 Ok(frame) => {
                     let subs = sub_clone.read().await;
                     if subs.contains(&CHAR_INDOOR_BIKE_DATA) {
-                        let data = encode_indoor_bike_data(
+                        let hr_in_ftms = if profile == DirConProfile::FtmsOnly
+                            && frame.heart_rate_bpm > 0
+                        {
+                            Some(frame.heart_rate_bpm)
+                        } else {
+                            None
+                        };
+                        let data = encode_indoor_bike_data_with_hr(
                             frame.speed_kmh,
                             frame.cadence_rpm as f64,
                             clamp_power_i16(frame.power_watts),
+                            hr_in_ftms,
                         );
                         if notify_tx
                             .send(build_notification(CHAR_INDOOR_BIKE_DATA, &data))
