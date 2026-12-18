@@ -25,6 +25,9 @@ crossterm = "0.28"
 tao = "0.38"
 wry = "0.58"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging"] }
+
 [profile.release]
 opt-level = 3
 lto = true

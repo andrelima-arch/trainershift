@@ -44,6 +44,7 @@ const I18N = {
     hudShow: "Mostrar HUD", hudHide: "Ocultar HUD", hudError: "Não foi possível abrir o HUD.",
     hudBar: "Barra discreta", hudCompact: "Compacto", hudAlpha: "Opacidade",
     hudGear: "Marcha", hudGrade: "Inclinação",
+    hudLock: "Travar posição e passar os cliques para o jogo",
     recordBtnTitle: "Gravar log de treino em JSONL (Tecla L)",
     recordWorkout: "Gravar Treino",
     langBtnTitle: "Alternar idioma (PT / EN)",
@@ -217,6 +218,7 @@ const I18N = {
     hudShow: "Show HUD", hudHide: "Hide HUD", hudError: "Could not open the HUD.",
     hudBar: "Discrete bar", hudCompact: "Compact", hudAlpha: "Opacity",
     hudGear: "Gear", hudGrade: "Grade",
+    hudLock: "Lock position and pass clicks through to the game",
     recordBtnTitle: "Record workout log to JSONL (Key L)",
     recordWorkout: "Record Ride",
     langBtnTitle: "Switch language (EN / PT)",
@@ -1695,10 +1697,11 @@ window.addEventListener("keydown", (e) => {
 if (window.zwiftAntDesktop && window.ipc) {
   const button = el("btnHud");
   const settings = el("hudSettings");
-  const fields = [...settings.querySelectorAll('input[type="checkbox"]')];
+  const fields = [...settings.querySelectorAll('input[type="checkbox"]:not(#hudLocked)')];
   const key = "zwiftant-hud";
   try {
     const saved = JSON.parse(localStorage.getItem(key));
+    el("hudLocked").checked = saved?.locked === true;
     if (saved?.layout === "compact") el("hudLayout").value = "compact";
     if (Number.isFinite(saved?.alpha)) el("hudAlpha").value = saved.alpha;
     if (saved?.fields?.length === fields.length && saved.fields.some(Boolean)) {
@@ -1709,6 +1712,7 @@ if (window.zwiftAntDesktop && window.ipc) {
     if (!fields.some(box => box.checked)) event.target.checked = true;
     localStorage.setItem(key, JSON.stringify({
       layout: el("hudLayout").value,
+      locked: el("hudLocked").checked,
       alpha: Number(el("hudAlpha").value),
       fields: fields.map(box => box.checked),
     }));
