@@ -2,11 +2,12 @@
 <meta charset="utf-8">
 <title>ZwiftANT HUD</title>
 <style>
-  body { margin:0; display:flex; justify-content:center; align-items:end; height:100vh;
+  body { margin:0; overflow:hidden; user-select:none; cursor:move;
     font:600 11px "Segoe UI",sans-serif; color:#dee8f0; text-shadow:0 1px 4px #000; }
-  main { display:grid; grid-auto-flow:column; gap:8px 20px; padding:11px 18px;
+  main { display:grid; width:max-content; grid-auto-flow:column; gap:8px 20px; padding:11px 18px;
     border-radius:12px; background:rgb(10 17 26 / var(--alpha,55%)); }
   main.compact { grid-auto-flow:row; grid-template-columns:repeat(2,auto); }
+  main.single { grid-template-columns:auto; }
   section { min-width:78px; white-space:nowrap; }
   span { display:block; text-transform:uppercase; }
   b { font-size:26px; font-variant-numeric:tabular-nums; color:white; margin-right:4px; }
@@ -25,6 +26,21 @@
 <script>
   const panel = document.querySelector("main");
   const cells = [...panel.children];
+  let locked = false;
+  let lastFit;
+  function fit() {
+    const message = JSON.stringify({
+      action: "fit", width: panel.offsetWidth, height: panel.offsetHeight, locked,
+    });
+    if (message !== lastFit) window.ipc?.postMessage(message);
+    lastFit = message;
+  }
+  panel.onmousedown = event => {
+    if (!locked && event.button === 0) {
+      event.preventDefault();
+      window.ipc?.postMessage(JSON.stringify({ action: "drag" }));
+    }
+  };
   function configure() {
     const pt = localStorage.getItem("zwiftant-lang") === "pt";
     const labels = pt ? ["Potência","Cadência","FC","Marcha","Inclinação","W/kg"]
@@ -32,13 +48,17 @@
     let options;
     try { options = JSON.parse(localStorage.getItem("zwiftant-hud")); } catch {}
     panel.classList.toggle("compact", options?.layout === "compact");
+    locked = options?.locked === true;
     panel.style.setProperty("--alpha", (options?.alpha ?? 55) + "%");
     cells.forEach((cell, i) => {
       cell.firstElementChild.textContent = labels[i];
       cell.hidden = !(options?.fields?.[i] ?? (i < 5));
     });
+    panel.classList.toggle("single", cells.filter(c => !c.hidden).length === 1);
+    fit();
   }
   configure();
+  new ResizeObserver(fit).observe(panel);
   window.addEventListener("storage", configure);
 
   function display({devices: d, telemetry: t} = {}) {

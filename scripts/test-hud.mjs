@@ -12,14 +12,23 @@ function mount(options) {
   }));
   const main = {
     children,
-    classList: { toggle: (_, active) => { main.compact = active; } },
+    offsetWidth: 506, offsetHeight: 72,
+    classList: { toggle: (key, active) => { main[key] = active; } },
     style: { setProperty: (_, alpha) => { main.alpha = alpha; } },
   };
   const socket = {};
+  const messages = [];
   runInNewContext(script, {
     location: { host: "127.0.0.1:9999" },
     document: { querySelector: () => main },
-    window: { addEventListener() {} },
+    window: {
+      ipc: { postMessage: message => messages.push(JSON.parse(message)) },
+      addEventListener() {},
+    },
+    ResizeObserver: class {
+      constructor(callback) { main.resize = callback; }
+      observe() {}
+    },
     localStorage: { getItem: key => key === "zwiftant-hud" ? options : "pt" },
     WebSocket: function (url) {
       assert.equal(url, "ws://127.0.0.1:9999/ws");
@@ -27,7 +36,7 @@ function mount(options) {
     },
     setTimeout() {},
   });
-  return { main, socket, values: () => children.map(c => c.lastElementChild.textContent) };
+  return { main, messages, socket, values: () => children.map(c => c.lastElementChild.textContent) };
 }
 
 test("HUD distinguishes zero watts from missing sensors and clears disconnected values", () => {
@@ -45,6 +54,25 @@ test("HUD distinguishes zero watts from missing sensors and clears disconnected 
   assert.deepEqual(values(), [0, 0, "—", "—", "—", "—"]);
   socket.onclose();
   assert.deepEqual(values(), Array(6).fill("—"));
+});
+
+test("HUD fits content and accepts only unlocked left-button drags", () => {
+  const { main, messages } = mount(null);
+  const left = { button: 0, preventDefault() {} };
+  assert.deepEqual(messages, [{ action: "fit", width: 506, height: 72, locked: false }]);
+  main.resize();
+  main.onmousedown({ button: 2 });
+  assert.equal(messages.length, 1);
+  main.onmousedown(left);
+  assert.deepEqual(messages.pop(), { action: "drag" });
+  main.offsetWidth = 212;
+  main.offsetHeight = 184;
+  main.resize();
+  assert.deepEqual(messages.pop(), { action: "fit", width: 212, height: 184, locked: false });
+  const locked = mount('{"locked":true}');
+  locked.main.onmousedown(left);
+  assert.equal(locked.messages.length, 1);
+  assert.equal(locked.messages[0].locked, true);
 });
 
 test("compact layout preserves fully transparent background and selected fields", () => {

@@ -8,9 +8,9 @@ use anyhow::{Context, Result};
 use std::path::PathBuf;
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopWindowTarget};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::platform::run_return::EventLoopExtRunReturn;
-use tao::window::{Icon, Window, WindowBuilder};
+use tao::window::{Icon, Window, WindowBuilder, WindowId};
 use wry::{WebContext, WebViewBuilder};
 
 #[cfg(target_os = "windows")]
@@ -171,7 +171,9 @@ pub fn run_desktop_window(ui_port: u16) -> Result<()> {
         .build(&window)
         .context("Falha ao inicializar WebView2 para a interface gráfica")?;
 
-    let mut hud = None;
+    let mut hud: Option<(wry::WebView, Window)> = None;
+    let mut last_position = None;
+    let hud_proxy = event_loop.create_proxy();
     event_loop.run_return(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
         let command = match event {
@@ -186,6 +188,9 @@ pub fn run_desktop_window(ui_port: u16) -> Result<()> {
                     *control_flow = ControlFlow::Exit;
                     return;
                 }
+                if !hud.as_ref().is_some_and(|(_, w)| w.id() == window_id) {
+                    return;
+                }
                 HudCommand::Hide
             }
             _ => return,
@@ -193,7 +198,7 @@ pub fn run_desktop_window(ui_port: u16) -> Result<()> {
         let mut failed = false;
         match command {
             HudCommand::Show if hud.is_none() => {
-                match open_hud(target, &window, &mut web_context, &url) {
+                match open_hud(target, &window, &mut web_context, &url, hud_proxy.clone()) {
                     Ok(overlay) => hud = Some(overlay),
                     Err(error) => {
                         tracing::warn!("HUD: {error:#}");
@@ -202,7 +207,31 @@ pub fn run_desktop_window(ui_port: u16) -> Result<()> {
                 }
             }
             // Drop WebView first, then the native window. No hidden socket or timer.
-            HudCommand::Hide => hud = None,
+            HudCommand::Hide => {
+                if let Some((_, overlay)) = &hud {
+                    last_position = overlay.outer_position().ok();
+                }
+                hud = None;
+            }
+            HudCommand::Overlay(id, action) => {
+                if let Some((_, overlay)) = &hud
+                    && overlay.id() == id
+                {
+                    match action {
+                        OverlayAction::Drag => {
+                            let _ = overlay.drag_window();
+                        }
+                        OverlayAction::Fit {
+                            width,
+                            height,
+                            locked,
+                        } => {
+                            fit_hud(overlay, width, height, locked, last_position);
+                        }
+                    }
+                }
+                return;
+            }
             _ => {}
         }
         let _ = webview.evaluate_script(&format!(
@@ -219,6 +248,28 @@ enum HudCommand {
     Show,
     Hide,
     Status,
+    Overlay(WindowId, OverlayAction),
+}
+
+#[derive(Debug, PartialEq, serde::Deserialize)]
+#[serde(tag = "action", rename_all = "lowercase")]
+enum OverlayAction {
+    Drag,
+    Fit {
+        width: u32,
+        height: u32,
+        locked: bool,
+    },
+}
+
+fn overlay_action(body: &str) -> Option<OverlayAction> {
+    let action = serde_json::from_str(body).ok()?;
+    if let OverlayAction::Fit { width, height, .. } = action
+        && (!(1..=1200).contains(&width) || !(1..=500).contains(&height))
+    {
+        return None;
+    }
+    Some(action)
 }
 
 fn hud_command(origin: &str, port: u16, body: &str) -> Option<HudCommand> {
@@ -238,6 +289,7 @@ fn open_hud(
     main: &Window,
     context: &mut WebContext,
     url: &str,
+    proxy: EventLoopProxy<HudCommand>,
 ) -> Result<(wry::WebView, Window)> {
     let monitor = main
         .current_monitor()
@@ -246,7 +298,6 @@ fn open_hud(
     let scale = monitor.scale_factor();
     let size = monitor.size().to_logical::<f64>(scale);
     let pos = monitor.position().to_logical::<f64>(scale);
-    let width = size.width.min(720.);
     let builder = WindowBuilder::new()
         .with_title("ZwiftANT HUD")
         .with_decorations(false)
@@ -256,25 +307,134 @@ fn open_hud(
         .with_focusable(false)
         .with_resizable(false)
         .with_visible(false)
-        .with_inner_size(LogicalSize::new(width, 230.))
+        .with_inner_size(LogicalSize::new(100., 60.))
         .with_position(tao::dpi::LogicalPosition::new(
-            pos.x + (size.width - width) / 2.,
+            pos.x + size.width / 2.,
             pos.y + size.height - 300.,
         ));
     #[cfg(target_os = "windows")]
     let builder = {
         use tao::platform::windows::WindowBuilderExtWindows;
-        builder.with_skip_taskbar(true)
+        builder
+            .with_skip_taskbar(true)
+            .with_undecorated_shadow(false)
     };
     let window = builder.build(target)?;
-    window.set_ignore_cursor_events(true)?;
+    let id = window.id();
+    let page = format!("{url}/hud");
     let view = WebViewBuilder::new_with_web_context(context)
-        .with_url(format!("{url}/hud"))
+        .with_url(&page)
+        .with_ipc_handler(move |req| {
+            if req.uri() == page.as_str()
+                && let Some(action) = overlay_action(req.body())
+            {
+                let _ = proxy.send_event(HudCommand::Overlay(id, action));
+            }
+        })
         .with_transparent(true)
         .with_focused(false)
         .build(&window)?;
-    window.set_visible(true);
     Ok((view, window))
+}
+
+fn fit_hud(
+    window: &Window,
+    width: u32,
+    height: u32,
+    locked: bool,
+    saved: Option<tao::dpi::PhysicalPosition<i32>>,
+) {
+    let first = !window.is_visible();
+    let scale = window.scale_factor();
+    let size = LogicalSize::new(width, height).to_physical::<i32>(scale);
+    let position = if first {
+        saved
+    } else {
+        window.outer_position().ok()
+    };
+    let previous = position.and_then(|p| {
+        window.available_monitors().find(|m| {
+            let origin = m.position();
+            p.x >= origin.x
+                && p.y >= origin.y
+                && p.x < origin.x + m.size().width as i32
+                && p.y < origin.y + m.size().height as i32
+        })
+    });
+    let restore = previous.is_some();
+    if let Some(m) = previous.or_else(|| window.current_monitor()) {
+        let origin = m.position();
+        let dx = (m.size().width as i32 - size.width).max(0);
+        let dy = (m.size().height as i32 - size.height).max(0);
+        let mut p = position
+            .filter(|_| restore)
+            .unwrap_or(tao::dpi::PhysicalPosition::new(
+                origin.x + dx / 2,
+                origin.y + dy - (70. * scale) as i32,
+            ));
+        p.x = p.x.clamp(origin.x, origin.x + dx);
+        p.y = p.y.clamp(origin.y, origin.y + dy);
+        window.set_outer_position(p);
+    }
+    window.set_inner_size(size);
+    let _ = window.set_ignore_cursor_events(locked);
+    if first {
+        window.set_visible(true);
+    }
+    #[cfg(windows)]
+    remove_hud_frame(window);
+}
+
+#[cfg(windows)]
+fn remove_hud_frame(window: &Window) {
+    use tao::platform::windows::WindowExtWindows;
+    use windows_sys::Win32::{Graphics::Dwm::*, UI::WindowsAndMessaging::*};
+    let hwnd = window.hwnd() as *mut _;
+    // Tao may restore the standard frame when changing click-through mode.
+    // Keep the overlay out of Alt+Tab without making it owned by the main window.
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        SetWindowLongW(
+            hwnd,
+            GWL_STYLE,
+            ((style & !WS_OVERLAPPEDWINDOW) | WS_POPUP) as i32,
+        );
+        SetWindowLongW(
+            hwnd,
+            GWL_EXSTYLE,
+            ((ex & !(WS_EX_APPWINDOW | WS_EX_WINDOWEDGE)) | WS_EX_TOOLWINDOW) as i32,
+        );
+        let border = DWMWA_COLOR_NONE;
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR as u32,
+            std::ptr::from_ref(&border).cast(),
+            std::mem::size_of_val(&border) as u32,
+        );
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
+        );
+    }
+}
+
+#[test]
+fn overlay_rejects_invalid_dimensions_and_unknown_actions() {
+    assert_eq!(
+        overlay_action(r#"{"action":"drag"}"#),
+        Some(OverlayAction::Drag)
+    );
+    for (w, h) in [(0, 70), (500, 0), (1201, 60), (300, 501)] {
+        let request = serde_json::json!({"action":"fit","width":w,"height":h,"locked":false});
+        assert_eq!(overlay_action(&request.to_string()), None);
+    }
+    assert_eq!(overlay_action(r#"{"action":"shift"}"#), None);
 }
 
 #[test]
