@@ -526,13 +526,19 @@
       case "/api/mywhoosh/settings": {
         if (body.shift_mode === "myshift" || body.shift_mode === "local_gears") {
           cfg.mywhoosh_shift_mode = body.shift_mode;
+          if (body.shift_mode === "local_gears" && typeof body.dircon_enabled !== "boolean") {
+            cfg.mywhoosh_dircon_enabled = true;
+          }
         }
         if (typeof body.dircon_enabled === "boolean") {
           cfg.mywhoosh_dircon_enabled = body.dircon_enabled;
-          state.mywhoosh.dircon_ftms_active =
-            cfg.platform_mode === "mywhoosh" && cfg.mywhoosh_dircon_enabled;
-          state.mywhoosh.dircon_ftms_connected = state.mywhoosh.dircon_ftms_active;
+          if (!body.dircon_enabled && cfg.mywhoosh_shift_mode === "local_gears") {
+            cfg.mywhoosh_shift_mode = "myshift";
+          }
         }
+        state.mywhoosh.dircon_ftms_active =
+          cfg.platform_mode === "mywhoosh" && cfg.mywhoosh_dircon_enabled;
+        state.mywhoosh.dircon_ftms_connected = state.mywhoosh.dircon_ftms_active;
         if (typeof body.obc_name === "string" && body.obc_name.trim()) {
           cfg.mywhoosh_obc_name = body.obc_name.trim().slice(0, 48);
           state.mywhoosh.obc_advertised_name = cfg.mywhoosh_obc_name;

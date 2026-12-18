@@ -17,7 +17,10 @@ const I18N = {
     mwModeLocal: "Marcha Local (24v)",
     mwLblDirconFtms: "Ponte Rolo ANT+",
     mwDirconSwitchTitle:
-      "Expõe o rolo ANT+ FE-C ao MyWhoosh via Direct Connect FTMS (sem serviço FC82 da Zwift)",
+      "Desligado: libera o dongle ANT+ USB para o MyWhoosh parear Rolo + Monitor Cardíaco nativamente (recomendado com MyShift). Ligado: ZwiftANT assume o dongle ANT+ e expõe o rolo via DirCon FTMS (necessário para Marcha Local 24v).",
+    antReleasedMywhoosh: "Liberado para o MyWhoosh (pareie Rolo + HRM via ANT+)",
+    trainerDirectMywhoosh: "Gerenciado diretamente pelo MyWhoosh (ANT+/BLE)",
+    hrmDirectMywhoosh: "Pareie a cinta diretamente no MyWhoosh (ANT+/BLE)",
     mwBadgeConnected: (app) => (app ? `Conectado · ${app}` : "OpenBikeControl Conectado"),
     mwBadgeWaiting: "Aguardando MyWhoosh...",
     mwGlobalReady: "MyWhoosh + Zwift Play Prontos",
@@ -184,7 +187,10 @@ const I18N = {
     mwModeLocal: "Local Gears (24v)",
     mwLblDirconFtms: "ANT+ Trainer Bridge",
     mwDirconSwitchTitle:
-      "Expose ANT+ FE-C trainer to MyWhoosh via FTMS Direct Connect (without Zwift FC82)",
+      "OFF: releases the ANT+ USB dongle so MyWhoosh pairs Trainer + Heart Rate natively (recommended with MyShift). ON: ZwiftANT holds the ANT+ USB dongle and exposes the trainer over DirCon FTMS (required for Local Gears 24v).",
+    antReleasedMywhoosh: "Released to MyWhoosh (pair Trainer + HRM via ANT+)",
+    trainerDirectMywhoosh: "Managed directly by MyWhoosh (ANT+/BLE)",
+    hrmDirectMywhoosh: "Pair strap directly in MyWhoosh (ANT+/BLE)",
     mwBadgeConnected: (app) => (app ? `Connected · ${app}` : "OpenBikeControl Connected"),
     mwBadgeWaiting: "Waiting for MyWhoosh...",
     mwGlobalReady: "MyWhoosh + Zwift Play Ready",
@@ -1047,7 +1053,13 @@ function render(state) {
   el("chkSimulator").checked = config.simulator_mode;
 
   // Dispositivos
-  if (devices.ant_stick_detected) {
+  const antReleasedToMywhoosh =
+    isMywhoosh && !Boolean(mywhoosh.dircon_ftms_active) && !config.simulator_mode;
+
+  if (antReleasedToMywhoosh) {
+    setDot("dotAntStick", "");
+    el("txtAntStick").textContent = t("antReleasedMywhoosh");
+  } else if (devices.ant_stick_detected) {
     setDot("dotAntStick", "ok");
     el("txtAntStick").textContent = devices.ant_stick_name;
   } else {
@@ -1055,7 +1067,10 @@ function render(state) {
     el("txtAntStick").textContent = devices.ant_stick_error || t("antNotDetected");
   }
 
-  if (devices.trainer_connected) {
+  if (antReleasedToMywhoosh) {
+    setDot("dotTrainer", "");
+    el("txtTrainer").textContent = t("trainerDirectMywhoosh");
+  } else if (devices.trainer_connected) {
     setDot("dotTrainer", "ok");
     el("txtTrainer").textContent = config.simulator_mode
       ? t("trainerSimActive")
@@ -1066,7 +1081,11 @@ function render(state) {
   }
 
   const hrmBtn = el("btnHrmToggle");
-  if (!config.hrm_enabled) {
+  if (antReleasedToMywhoosh) {
+    setDot("dotHrm", "");
+    el("txtHrm").textContent = t("hrmDirectMywhoosh");
+    if (hrmBtn) hrmBtn.textContent = config.hrm_enabled ? t("hrmDisable") : t("hrmEnable");
+  } else if (!config.hrm_enabled) {
     setDot("dotHrm", "");
     el("txtHrm").textContent = t("hrmOff");
     if (hrmBtn) hrmBtn.textContent = t("hrmEnable");

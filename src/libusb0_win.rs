@@ -187,7 +187,7 @@ impl LibUsb0Device {
                             let err = last_error(a);
                             (a.usb_close)(handle);
                             return Err(anyhow::anyhow!(
-                                "ANT+ USB ocupado por outro programa (feche QZ/Garmin/ANT+ no Zwift) [{}]",
+                                "ANT+ USB ocupado por outro programa (feche MyWhoosh/QZ/Garmin/ANT+ no Zwift) [{}]",
                                 err
                             ));
                         }
