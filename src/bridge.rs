@@ -1584,6 +1584,9 @@ impl Bridge {
 
     pub fn trigger_ant_rescan(&self) {
         self.rescan_flag.store(true, Ordering::Relaxed);
+        if let Ok(engine) = self.active_engine.try_lock() {
+            engine.reannounce_mdns();
+        }
     }
 
     pub async fn connect_ble_controller(&self) -> UiStateSnapshot {

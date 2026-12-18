@@ -18,6 +18,10 @@ impl ZwiftEngineHandles {
         self.dircon.close_clients();
         drop(self.dircon);
     }
+
+    pub fn reannounce_mdns(&self) {
+        self.dircon.reannounce_mdns();
+    }
 }
 
 /// Sobe o servidor DirCon completo do Zwift (`DirConProfile::ZwiftVirtualShifting`).

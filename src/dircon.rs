@@ -10,7 +10,7 @@ use mdns_sd::{ServiceDaemon, ServiceInfo};
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -327,18 +327,24 @@ pub struct DirConHandle {
     pub port: u16,
     pub advertised_name: String,
     pub profile: DirConProfile,
-    _mdns: Option<MdnsAdvertiser>,
     /// Descartar o handle fecha este canal e encerra o laço de `accept` (o listener é
     /// liberado). Clientes já conectados continuam até desconectarem, salvo se
     /// `close_clients()` for chamado explicitamente (ex.: troca de plataforma).
     _shutdown: oneshot::Sender<()>,
     clients_shutdown: watch::Sender<bool>,
+    reannounce_tx: mpsc::UnboundedSender<()>,
 }
 
 impl DirConHandle {
     /// Encerra imediatamente todas as conexões TCP DirCon ativas (usado ao trocar de motor).
     pub fn close_clients(&self) {
         let _ = self.clients_shutdown.send(true);
+    }
+
+    /// Força um ciclo de despedida (`TTL=0`) + novo anúncio mDNS para que MyWhoosh/Zwift
+    /// voltem a exibir o rolo imediatamente após desconectar.
+    pub fn reannounce_mdns(&self) {
+        let _ = self.reannounce_tx.send(());
     }
 }
 
@@ -376,7 +382,7 @@ pub async fn start_dircon_server_with_profile(
     let port = listener.local_addr()?.port();
     let gatt = Arc::new(GattTable::build(&advertised_name, profile));
 
-    let mdns = if enable_mdns {
+    let mut mdns = if enable_mdns {
         match register_mdns(&advertised_name, port, profile) {
             Ok((adv, backend)) => {
                 info!(
@@ -398,43 +404,93 @@ pub async fn start_dircon_server_with_profile(
     };
 
     let next_client_id = Arc::new(AtomicU64::new(1));
+    let active_clients = Arc::new(AtomicUsize::new(0));
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
     let (clients_shutdown_tx, clients_shutdown_rx) = watch::channel(false);
+    let (reannounce_tx, mut reannounce_rx) = mpsc::unbounded_channel::<()>();
+    let reannounce_loop_tx = reannounce_tx.clone();
+    let adv_name_loop = advertised_name.clone();
 
     tokio::spawn(async move {
         loop {
-            let accepted = tokio::select! {
+            tokio::select! {
                 biased;
                 // Resolve com Err quando o DirConHandle é descartado.
                 _ = &mut shutdown_rx => {
+                    drop(mdns);
                     info!("Servidor DirCon encerrado (porta {} liberada)", port);
                     break;
                 }
-                res = listener.accept() => res,
-            };
-            match accepted {
-                Ok((stream, addr)) => {
-                    let client_id = next_client_id.fetch_add(1, Ordering::Relaxed);
-                    info!("DirCon #{} conectado de {}", client_id, addr);
-                    let _ = stream.set_nodelay(true);
-                    let _ = event_tx.send(DirConEvent::ClientConnected { client_id, addr });
-                    let gatt = Arc::clone(&gatt);
-                    let ev_tx = event_tx.clone();
-                    let tel_rx = telemetry_tx.subscribe();
-                    let c_shutdown_rx = clients_shutdown_rx.clone();
-                    tokio::spawn(async move {
-                        let _disconnect = ClientDisconnectGuard {
-                            client_id,
-                            addr,
-                            event_tx: ev_tx.clone(),
-                        };
-                        handle_client(client_id, stream, addr, gatt, ev_tx, tel_rx, c_shutdown_rx)
-                            .await;
-                    });
+                Some(()) = reannounce_rx.recv() => {
+                    while reannounce_rx.try_recv().is_ok() {}
+                    if !enable_mdns || active_clients.load(Ordering::Relaxed) > 0 {
+                        continue;
+                    }
+                    // Desregistra (goodbye TTL=0) e reanuncia após 250ms para reaparecer no MyWhoosh/Zwift
+                    mdns = None;
+                    let cancelled = tokio::select! {
+                        biased;
+                        _ = &mut shutdown_rx => true,
+                        _ = tokio::time::sleep(Duration::from_millis(250)) => false,
+                    };
+                    if cancelled {
+                        info!("Servidor DirCon encerrado (porta {} liberada)", port);
+                        break;
+                    }
+                    if active_clients.load(Ordering::Relaxed) == 0 {
+                        match register_mdns(&adv_name_loop, port, profile) {
+                            Ok((adv, backend)) => {
+                                mdns = Some(adv);
+                                info!(
+                                    "DirCon mDNS reanunciado ({}, {:?}): '{}' porta {}",
+                                    backend, profile, adv_name_loop, port
+                                );
+                            }
+                            Err(err) => {
+                                warn!("Falha ao reanunciar mDNS DirCon: {}", err);
+                            }
+                        }
+                    }
                 }
-                Err(e) => {
-                    warn!("Erro ao aceitar conexão DirCon: {}", e);
-                    tokio::time::sleep(Duration::from_millis(200)).await;
+                res = listener.accept() => {
+                    match res {
+                        Ok((stream, addr)) => {
+                            let client_id = next_client_id.fetch_add(1, Ordering::Relaxed);
+                            active_clients.fetch_add(1, Ordering::Relaxed);
+                            info!("DirCon #{} conectado de {}", client_id, addr);
+                            let _ = stream.set_nodelay(true);
+                            let _ = event_tx.send(DirConEvent::ClientConnected { client_id, addr });
+                            let gatt = Arc::clone(&gatt);
+                            let ev_tx = event_tx.clone();
+                            let tel_rx = telemetry_tx.subscribe();
+                            let c_shutdown_rx = clients_shutdown_rx.clone();
+                            let active_ref = Arc::clone(&active_clients);
+                            let reann_tx = reannounce_loop_tx.clone();
+                            tokio::spawn(async move {
+                                let _disconnect = ClientDisconnectGuard {
+                                    client_id,
+                                    addr,
+                                    event_tx: ev_tx.clone(),
+                                    active_clients: active_ref,
+                                    reannounce_tx: reann_tx,
+                                };
+                                handle_client(
+                                    client_id,
+                                    stream,
+                                    addr,
+                                    gatt,
+                                    ev_tx,
+                                    tel_rx,
+                                    c_shutdown_rx,
+                                )
+                                .await;
+                            });
+                        }
+                        Err(e) => {
+                            warn!("Erro ao aceitar conexão DirCon: {}", e);
+                            tokio::time::sleep(Duration::from_millis(200)).await;
+                        }
+                    }
                 }
             }
         }
@@ -444,9 +500,9 @@ pub async fn start_dircon_server_with_profile(
         port,
         advertised_name,
         profile,
-        _mdns: mdns,
         _shutdown: shutdown_tx,
         clients_shutdown: clients_shutdown_tx,
+        reannounce_tx,
     })
 }
 
@@ -525,10 +581,16 @@ struct ClientDisconnectGuard {
     client_id: u64,
     addr: SocketAddr,
     event_tx: mpsc::UnboundedSender<DirConEvent>,
+    active_clients: Arc<AtomicUsize>,
+    reannounce_tx: mpsc::UnboundedSender<()>,
 }
 
 impl Drop for ClientDisconnectGuard {
     fn drop(&mut self) {
+        let prev = self.active_clients.fetch_sub(1, Ordering::Relaxed);
+        if prev == 1 {
+            let _ = self.reannounce_tx.send(());
+        }
         // Síncrono e sem bloquear: só um send num canal sem limite. Se o bridge já
         // encerrou, o erro é irrelevante.
         let _ = self.event_tx.send(DirConEvent::ClientDisconnected {
@@ -1292,22 +1354,39 @@ mod edge_case_tests {
     #[tokio::test]
     async fn disconnect_guard_fires_when_task_panics() {
         let (tx, mut rx) = mpsc::unbounded_channel();
+        let (re_tx, mut re_rx) = mpsc::unbounded_channel();
+        let active = Arc::new(AtomicUsize::new(1));
         let addr: SocketAddr = "127.0.0.1:1".parse().unwrap();
         let task = tokio::spawn(async move {
-            let _guard = ClientDisconnectGuard { client_id: 42, addr, event_tx: tx };
+            let _guard = ClientDisconnectGuard {
+                client_id: 42,
+                addr,
+                event_tx: tx,
+                active_clients: active,
+                reannounce_tx: re_tx,
+            };
             panic!("pânico simulado no handler");
         });
         assert!(task.await.unwrap_err().is_panic());
         let ev = tokio::time::timeout(IO_TIMEOUT, rx.recv()).await.expect("timeout");
         assert!(matches!(ev, Some(DirConEvent::ClientDisconnected { client_id: 42 })));
+        assert!(re_rx.try_recv().is_ok(), "último cliente deve disparar reanúncio mDNS");
     }
 
     #[tokio::test]
     async fn disconnect_guard_tolerates_closed_bridge() {
         let (tx, rx) = mpsc::unbounded_channel();
+        let (re_tx, re_rx) = mpsc::unbounded_channel();
         drop(rx);
+        drop(re_rx);
         let addr: SocketAddr = "127.0.0.1:1".parse().unwrap();
-        drop(ClientDisconnectGuard { client_id: 1, addr, event_tx: tx });
+        drop(ClientDisconnectGuard {
+            client_id: 1,
+            addr,
+            event_tx: tx,
+            active_clients: Arc::new(AtomicUsize::new(1)),
+            reannounce_tx: re_tx,
+        });
     }
 
     #[tokio::test]
