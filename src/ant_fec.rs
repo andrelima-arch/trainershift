@@ -822,12 +822,14 @@ impl AntFrameParser {
 }
 
 /// Inicia a thread dedicada do driver ANT+ (Canal 0 FE-C + Canal 1 HRM, ou simulador).
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_ant_worker(
     event_tx: mpsc::UnboundedSender<AntEvent>,
     cmd_rx: watch::Receiver<TrainerResistanceCommand>,
     simulator_flag: Arc<AtomicBool>,
     rescan_flag: Arc<AtomicBool>,
     hrm_enabled_flag: Arc<AtomicBool>,
+    release_usb_flag: Arc<AtomicBool>,
     preferred_device_id: u16,
     preferred_hrm_device_id: u16,
 ) {
@@ -840,6 +842,7 @@ pub fn spawn_ant_worker(
                 simulator_flag,
                 rescan_flag,
                 hrm_enabled_flag,
+                release_usb_flag,
                 preferred_device_id,
                 preferred_hrm_device_id,
             );
@@ -961,12 +964,14 @@ pub fn ant_retry_delay(consecutive_failures: u32) -> Duration {
 /// Uma sessão que durou pelo menos isto é considerada saudável e zera a contagem de falhas.
 const HEALTHY_SESSION: Duration = Duration::from_secs(30);
 
+#[allow(clippy::too_many_arguments)]
 fn ant_worker_loop(
     event_tx: mpsc::UnboundedSender<AntEvent>,
     cmd_rx: watch::Receiver<TrainerResistanceCommand>,
     simulator_flag: Arc<AtomicBool>,
     rescan_flag: Arc<AtomicBool>,
     hrm_enabled_flag: Arc<AtomicBool>,
+    release_usb_flag: Arc<AtomicBool>,
     preferred_device_id: u16,
     preferred_hrm_device_id: u16,
 ) {
@@ -1023,6 +1028,26 @@ fn ant_worker_loop(
             continue;
         }
 
+        // Quando o modo MyWhoosh opera sem Ponte Rolo ANT+ (DirCon), liberamos o dongle USB
+        // completamente para que o MyWhoosh pareie Rolo + Monitor Cardíaco nativamente por ANT+.
+        if release_usb_flag.load(Ordering::Relaxed) {
+            consecutive_failures = 0;
+            let _ = event_tx.send(AntEvent::TrainerDisconnected);
+            let _ = event_tx.send(AntEvent::HrmDisconnected);
+            let _ = event_tx.send(AntEvent::StickStatus {
+                detected: false,
+                name: "ANT+ liberado para o MyWhoosh (Rolo + HRM nativos)".into(),
+                error: None,
+            });
+            while release_usb_flag.load(Ordering::Relaxed)
+                && !simulator_flag.load(Ordering::Relaxed)
+            {
+                let _ = rescan_flag.swap(false, Ordering::Relaxed);
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            continue;
+        }
+
         // Modo Hardware Real: tenta libusb0.dll (driver oficial Windows) e fallback para rusb/WinUSB
         match open_ant_usb_stick() {
             Ok(transport) => {
@@ -1042,6 +1067,7 @@ fn ant_worker_loop(
                     &simulator_flag,
                     &rescan_flag,
                     &hrm_enabled_flag,
+                    &release_usb_flag,
                     preferred_device_id,
                     preferred_hrm_device_id,
                 );
@@ -1062,6 +1088,11 @@ fn ant_worker_loop(
                 }
 
                 transport.close_channel_best_effort();
+                drop(transport);
+                if release_usb_flag.load(Ordering::Relaxed) {
+                    info!("ANT+ USB liberado (interface fechada para uso nativo no MyWhoosh)");
+                    continue;
+                }
             }
             Err(err) => {
                 // Dongle ausente: procura a cada 2 s, sem herdar a espera de falhas anteriores.
@@ -1089,7 +1120,7 @@ fn ant_worker_loop(
         }
         let wait_until = Instant::now() + delay;
         while Instant::now() < wait_until {
-            if simulator_flag.load(Ordering::Relaxed) {
+            if simulator_flag.load(Ordering::Relaxed) || release_usb_flag.load(Ordering::Relaxed) {
                 break;
             }
             if rescan_flag.swap(false, Ordering::Relaxed) {
@@ -1164,7 +1195,7 @@ fn open_ant_usb_stick() -> anyhow::Result<AntUsbTransport> {
         let handle = device.open().map_err(|e| {
             if e == rusb::Error::Access {
                 anyhow::anyhow!(
-                    "Dongle ANT+ sem permissão ou em uso por outro app (feche QZ/Garmin/ANT+ no Zwift)"
+                    "Dongle ANT+ sem permissão ou em uso por outro app (feche MyWhoosh/QZ/Garmin/ANT+ no Zwift)"
                 )
             } else {
                 anyhow::anyhow!("Erro ao abrir ANT+ USB: {}", e)
@@ -1367,6 +1398,7 @@ fn run_ant_session(
     simulator_flag: &Arc<AtomicBool>,
     rescan_flag: &Arc<AtomicBool>,
     hrm_enabled_flag: &Arc<AtomicBool>,
+    release_usb_flag: &Arc<AtomicBool>,
     preferred_device_id: u16,
     preferred_hrm_device_id: u16,
 ) -> anyhow::Result<()> {
@@ -1494,7 +1526,7 @@ fn run_ant_session(
     let mut latest_speed_kmh: f64 = 0.0;
     let mut stick_watchdog = StickWatchdog::new(Instant::now());
 
-    while !simulator_flag.load(Ordering::Relaxed) {
+    while !simulator_flag.load(Ordering::Relaxed) && !release_usb_flag.load(Ordering::Relaxed) {
         if rescan_flag.swap(false, Ordering::Relaxed) {
             info!("Reiniciando busca ANT+ (FE-C + HRM)...");
             return Ok(());

@@ -655,6 +655,48 @@ impl InternalState {
     }
 }
 
+/// Aplica uma atualização parcial de configurações do MyWhoosh mantendo invariantes
+/// entre `mywhoosh_shift_mode` e `mywhoosh_dircon_enabled`.
+/// Retorna `(shift_changed, net_changed)`.
+pub(crate) fn apply_mywhoosh_settings_update(
+    config: &mut AppConfig,
+    upd: MyWhooshSettingsUpdate,
+) -> (bool, bool) {
+    let prev_shift = config.mywhoosh_shift_mode;
+    let prev_dircon = config.mywhoosh_dircon_enabled;
+    let prev_obc_name = config.mywhoosh_obc_name.clone();
+
+    if let Some(sm) = upd.shift_mode {
+        config.mywhoosh_shift_mode = sm;
+        // Marchas Locais (24v) exigem que o ZwiftANT controle o rolo ANT+ via DirCon FTMS.
+        if sm == MyWhooshShiftMode::LocalGears && upd.dircon_enabled.is_none() {
+            config.mywhoosh_dircon_enabled = true;
+        }
+    }
+    if let Some(de) = upd.dircon_enabled {
+        config.mywhoosh_dircon_enabled = de;
+        // Sem Ponte Rolo ANT+, o MyWhoosh assume o rolo diretamente -> usa MyShift.
+        if !de && config.mywhoosh_shift_mode == MyWhooshShiftMode::LocalGears {
+            config.mywhoosh_shift_mode = MyWhooshShiftMode::Myshift;
+        }
+    }
+    if let Some(name) = upd.obc_name {
+        config.mywhoosh_obc_name = sanitize_obc_name(&name);
+    }
+    config.sanitize();
+
+    let shift_changed = config.mywhoosh_shift_mode != prev_shift;
+    let net_changed =
+        config.mywhoosh_dircon_enabled != prev_dircon || config.mywhoosh_obc_name != prev_obc_name;
+    (shift_changed, net_changed)
+}
+
+/// Indica se o worker ANT+ USB deve liberar o dongle (fechando a interface USB)
+/// para que o MyWhoosh use o ANT+ nativamente (Rolo FE-C + Monitor Cardíaco HRM).
+pub fn should_release_ant_usb(config: &AppConfig) -> bool {
+    config.platform_mode == PlatformMode::Mywhoosh && !config.mywhoosh_dircon_enabled
+}
+
 #[derive(Clone)]
 pub struct Bridge {
     state: Arc<RwLock<InternalState>>,
@@ -662,6 +704,7 @@ pub struct Bridge {
     simulator_flag: Arc<AtomicBool>,
     rescan_flag: Arc<AtomicBool>,
     hrm_enabled_flag: Arc<AtomicBool>,
+    ant_release_flag: Arc<AtomicBool>,
     ble_cmd_tx: mpsc::UnboundedSender<BleShifterCommand>,
     ui_tx: broadcast::Sender<UiStateSnapshot>,
     active_engine: Arc<Mutex<ActiveEngineHandles>>,
@@ -707,6 +750,7 @@ impl Bridge {
         let simulator_flag = Arc::new(AtomicBool::new(config.simulator_mode));
         let rescan_flag = Arc::new(AtomicBool::new(false));
         let hrm_enabled_flag = Arc::new(AtomicBool::new(config.hrm_enabled));
+        let ant_release_flag = Arc::new(AtomicBool::new(should_release_ant_usb(&config)));
 
         let mut initial = InternalState::new(
             config.clone(),
@@ -750,6 +794,7 @@ impl Bridge {
             Arc::clone(&simulator_flag),
             Arc::clone(&rescan_flag),
             Arc::clone(&hrm_enabled_flag),
+            Arc::clone(&ant_release_flag),
             config.preferred_ant_device_id,
             config.preferred_hrm_device_id,
         );
@@ -1180,6 +1225,7 @@ impl Bridge {
             simulator_flag,
             rescan_flag,
             hrm_enabled_flag,
+            ant_release_flag,
             ble_cmd_tx,
             ui_tx,
             active_engine,
@@ -1377,6 +1423,13 @@ impl Bridge {
             s.config.clone()
         };
 
+        // Sincroniza posse do dongle ANT+ USB (libera no MyWhoosh sem ponte DirCon)
+        let want_release = should_release_ant_usb(&cfg_clone);
+        let prev_release = self.ant_release_flag.swap(want_release, Ordering::Relaxed);
+        if prev_release && !want_release {
+            self.rescan_flag.store(true, Ordering::Relaxed);
+        }
+
         // 3. Sobe o novo motor isolado
         match engines::start_engine(
             &cfg_clone,
@@ -1418,25 +1471,8 @@ impl Bridge {
 
         let (restart_mywhoosh_net, shift_mode_changed, cfg_clone, obc_release_frame) = {
             let mut s = self.state.write().await;
-            let prev_shift = s.config.mywhoosh_shift_mode;
-            let prev_dircon = s.config.mywhoosh_dircon_enabled;
-            let prev_obc_name = s.config.mywhoosh_obc_name.clone();
-
-            if let Some(sm) = upd.shift_mode {
-                s.config.mywhoosh_shift_mode = sm;
-            }
-            if let Some(de) = upd.dircon_enabled {
-                s.config.mywhoosh_dircon_enabled = de;
-            }
-            if let Some(name) = upd.obc_name {
-                s.config.mywhoosh_obc_name = sanitize_obc_name(&name);
-            }
-            s.config.sanitize();
+            let (shift_changed, net_changed) = apply_mywhoosh_settings_update(&mut s.config, upd);
             s.config.save();
-
-            let shift_changed = s.config.mywhoosh_shift_mode != prev_shift;
-            let net_changed = s.config.mywhoosh_dircon_enabled != prev_dircon
-                || s.config.mywhoosh_obc_name != prev_obc_name;
 
             let release_frame = if shift_changed && s.config.platform_mode == PlatformMode::Mywhoosh
             {
@@ -1466,6 +1502,20 @@ impl Bridge {
 
         if let Some(frame) = obc_release_frame {
             let _ = self.obc_out_tx.send(ObcOutboundFrame(frame));
+        }
+
+        // Sincroniza posse do dongle ANT+ USB (libera quando Ponte Rolo ANT+ é desativada no MyWhoosh)
+        let want_release = should_release_ant_usb(&cfg_clone);
+        let prev_release = self.ant_release_flag.swap(want_release, Ordering::Relaxed);
+        if want_release && !prev_release {
+            let mut s = self.state.write().await;
+            s.push_log(
+                "Dongle ANT+ USB liberado — pareie Rolo + Monitor Cardíaco diretamente por ANT+ no MyWhoosh.",
+            );
+        } else if !want_release && prev_release {
+            self.rescan_flag.store(true, Ordering::Relaxed);
+            let mut s = self.state.write().await;
+            s.push_log("Reassumindo dongle ANT+ USB para a Ponte Rolo DirCon FTMS...");
         }
 
         if restart_mywhoosh_net {
@@ -1902,6 +1952,64 @@ mod tests {
         z.connected_dircon_clients.insert(1);
         z.apply_ble_status("connected".into(), Some("Zwift Play".into()), None);
         assert!(z.logs.iter().any(|l| l.contains("não conseguirá parear")));
+    }
+
+    #[test]
+    fn ant_usb_is_released_only_in_mywhoosh_without_dircon_bridge() {
+        let mut cfg = AppConfig {
+            platform_mode: PlatformMode::Zwift,
+            mywhoosh_dircon_enabled: true,
+            ..AppConfig::default()
+        };
+        assert!(!should_release_ant_usb(&cfg));
+        cfg.mywhoosh_dircon_enabled = false;
+        assert!(!should_release_ant_usb(&cfg));
+
+        cfg.platform_mode = PlatformMode::Mywhoosh;
+        cfg.mywhoosh_dircon_enabled = true;
+        assert!(!should_release_ant_usb(&cfg));
+        cfg.mywhoosh_dircon_enabled = false;
+        assert!(should_release_ant_usb(&cfg));
+    }
+
+    #[test]
+    fn mywhoosh_settings_couple_local_gears_and_dircon_bridge() {
+        let mut cfg = AppConfig {
+            platform_mode: PlatformMode::Mywhoosh,
+            mywhoosh_shift_mode: MyWhooshShiftMode::LocalGears,
+            mywhoosh_dircon_enabled: true,
+            ..AppConfig::default()
+        };
+
+        // Desligar Ponte Rolo ANT+ volta automaticamente para MyShift e libera o dongle USB
+        let (shift_changed, net_changed) = apply_mywhoosh_settings_update(
+            &mut cfg,
+            MyWhooshSettingsUpdate {
+                shift_mode: None,
+                dircon_enabled: Some(false),
+                obc_name: None,
+            },
+        );
+        assert!(shift_changed);
+        assert!(net_changed);
+        assert_eq!(cfg.mywhoosh_shift_mode, MyWhooshShiftMode::Myshift);
+        assert!(!cfg.mywhoosh_dircon_enabled);
+        assert!(should_release_ant_usb(&cfg));
+
+        // Escolher Marcha Local (24v) reativa automaticamente a Ponte Rolo ANT+ e reassume o USB
+        let (shift_changed, net_changed) = apply_mywhoosh_settings_update(
+            &mut cfg,
+            MyWhooshSettingsUpdate {
+                shift_mode: Some(MyWhooshShiftMode::LocalGears),
+                dircon_enabled: None,
+                obc_name: None,
+            },
+        );
+        assert!(shift_changed);
+        assert!(net_changed);
+        assert_eq!(cfg.mywhoosh_shift_mode, MyWhooshShiftMode::LocalGears);
+        assert!(cfg.mywhoosh_dircon_enabled);
+        assert!(!should_release_ant_usb(&cfg));
     }
 
     #[tokio::test]
