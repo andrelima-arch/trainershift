@@ -30,6 +30,15 @@ impl ActiveEngineHandles {
             Self::Mywhoosh(h) => h.stop(),
         }
     }
+
+    /// Reanuncia os serviços mDNS do motor ativo (usado em rescan manual).
+    pub fn reannounce_mdns(&self) {
+        match self {
+            Self::None => {}
+            Self::Zwift(h) => h.reannounce_mdns(),
+            Self::Mywhoosh(h) => h.reannounce_mdns(),
+        }
+    }
 }
 
 /// Resumo de inicialização de um motor para atualizar estado/logs no `Bridge`.

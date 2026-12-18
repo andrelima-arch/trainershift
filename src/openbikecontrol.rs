@@ -14,7 +14,7 @@ use mdns_sd::{ServiceDaemon, ServiceInfo};
 use serde::Serialize;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -362,9 +362,17 @@ pub struct OpenBikeControlHandle {
     pub port: u16,
     pub advertised_name: String,
     pub mdns_backend: Option<&'static str>,
-    _mdns: Option<ObcMdnsAdvertiser>,
     _listener_shutdown: oneshot::Sender<()>,
     clients_shutdown: broadcast::Sender<()>,
+    reannounce_tx: mpsc::UnboundedSender<()>,
+}
+
+impl OpenBikeControlHandle {
+    /// Força um ciclo de despedida (`TTL=0`) + novo anúncio mDNS para que clientes
+    /// (ex.: MyWhoosh) voltem a listar o controle imediatamente após desconectar.
+    pub fn reannounce_mdns(&self) {
+        let _ = self.reannounce_tx.send(());
+    }
 }
 
 impl Drop for OpenBikeControlHandle {
@@ -384,7 +392,7 @@ pub async fn start_openbikecontrol_server(
     let listener = TcpListener::bind(("0.0.0.0", 0)).await?;
     let port = listener.local_addr()?.port();
 
-    let (mdns, mdns_backend) = if enable_mdns {
+    let (mut mdns, mdns_backend) = if enable_mdns {
         match register_obc_mdns(&advertised_name, port) {
             Ok((adv, backend)) => {
                 info!(
@@ -406,51 +414,93 @@ pub async fn start_openbikecontrol_server(
     };
 
     let next_client_id = Arc::new(AtomicU64::new(1));
+    let active_clients = Arc::new(AtomicUsize::new(0));
     let (listener_shutdown_tx, mut listener_shutdown_rx) = oneshot::channel::<()>();
     let (clients_shutdown_tx, _) = broadcast::channel::<()>(4);
+    let (reannounce_tx, mut reannounce_rx) = mpsc::unbounded_channel::<()>();
     let clients_shutdown_loop = clients_shutdown_tx.clone();
+    let reannounce_loop_tx = reannounce_tx.clone();
+    let adv_name_loop = advertised_name.clone();
 
     tokio::spawn(async move {
         loop {
-            let accepted = tokio::select! {
+            tokio::select! {
                 biased;
                 _ = &mut listener_shutdown_rx => {
+                    drop(mdns);
                     info!("Servidor OpenBikeControl encerrado (porta {} liberada)", port);
                     break;
                 }
-                res = listener.accept() => res,
-            };
-            match accepted {
-                Ok((stream, addr)) => {
-                    let client_id = next_client_id.fetch_add(1, Ordering::Relaxed);
-                    info!("OpenBikeControl cliente #{} conectado de {}", client_id, addr);
-                    let _ = stream.set_nodelay(true);
-                    let _ = event_tx.send(ObcEvent::ClientConnected { client_id, addr });
-                    let ev_tx = event_tx.clone();
-                    let out_rx = outbound_tx.subscribe();
-                    let status_ref = Arc::clone(&current_status);
-                    let shutdown_rx = clients_shutdown_loop.subscribe();
-
-                    tokio::spawn(async move {
-                        let _disconnect = ClientDisconnectGuard {
-                            client_id,
-                            addr,
-                            event_tx: ev_tx.clone(),
-                        };
-                        handle_client(
-                            client_id,
-                            stream,
-                            ev_tx,
-                            out_rx,
-                            status_ref,
-                            shutdown_rx,
-                        )
-                        .await;
-                    });
+                Some(()) = reannounce_rx.recv() => {
+                    while reannounce_rx.try_recv().is_ok() {}
+                    if !enable_mdns || active_clients.load(Ordering::Relaxed) > 0 {
+                        continue;
+                    }
+                    // Desregistra primeiro (goodbye TTL=0) para o Bonjour emitir novo evento Add ao MyWhoosh
+                    mdns = None;
+                    let cancelled = tokio::select! {
+                        biased;
+                        _ = &mut listener_shutdown_rx => true,
+                        _ = tokio::time::sleep(Duration::from_millis(250)) => false,
+                    };
+                    if cancelled {
+                        info!("Servidor OpenBikeControl encerrado (porta {} liberada)", port);
+                        break;
+                    }
+                    if active_clients.load(Ordering::Relaxed) == 0 {
+                        match register_obc_mdns(&adv_name_loop, port) {
+                            Ok((adv, backend)) => {
+                                mdns = Some(adv);
+                                info!(
+                                    "OpenBikeControl mDNS reanunciado ({}): '{}' porta {}",
+                                    backend, adv_name_loop, port
+                                );
+                            }
+                            Err(err) => {
+                                warn!("Falha ao reanunciar mDNS OpenBikeControl: {}", err);
+                            }
+                        }
+                    }
                 }
-                Err(err) => {
-                    warn!("Erro ao aceitar conexão OpenBikeControl: {}", err);
-                    tokio::time::sleep(Duration::from_millis(200)).await;
+                res = listener.accept() => {
+                    match res {
+                        Ok((stream, addr)) => {
+                            let client_id = next_client_id.fetch_add(1, Ordering::Relaxed);
+                            active_clients.fetch_add(1, Ordering::Relaxed);
+                            info!("OpenBikeControl cliente #{} conectado de {}", client_id, addr);
+                            let _ = stream.set_nodelay(true);
+                            let _ = event_tx.send(ObcEvent::ClientConnected { client_id, addr });
+                            let ev_tx = event_tx.clone();
+                            let out_rx = outbound_tx.subscribe();
+                            let status_ref = Arc::clone(&current_status);
+                            let shutdown_rx = clients_shutdown_loop.subscribe();
+                            let active_ref = Arc::clone(&active_clients);
+                            let reann_tx = reannounce_loop_tx.clone();
+
+                            tokio::spawn(async move {
+                                let _disconnect = ClientDisconnectGuard {
+                                    client_id,
+                                    addr,
+                                    event_tx: ev_tx.clone(),
+                                    active_clients: active_ref,
+                                    reannounce_tx: reann_tx,
+                                };
+                                handle_client(
+                                    client_id,
+                                    stream,
+                                    ev_tx,
+                                    out_rx,
+                                    status_ref,
+                                    shutdown_rx,
+                                )
+                                .await;
+                            });
+                        }
+                        Err(err) => {
+                            warn!("Erro ao aceitar conexão OpenBikeControl: {}", err);
+                            tokio::time::sleep(Duration::from_millis(200)).await;
+                        }
+                    }
                 }
             }
         }
@@ -460,9 +510,9 @@ pub async fn start_openbikecontrol_server(
         port,
         advertised_name,
         mdns_backend,
-        _mdns: mdns,
         _listener_shutdown: listener_shutdown_tx,
         clients_shutdown: clients_shutdown_tx,
+        reannounce_tx,
     })
 }
 
@@ -542,10 +592,16 @@ struct ClientDisconnectGuard {
     client_id: u64,
     addr: SocketAddr,
     event_tx: mpsc::UnboundedSender<ObcEvent>,
+    active_clients: Arc<AtomicUsize>,
+    reannounce_tx: mpsc::UnboundedSender<()>,
 }
 
 impl Drop for ClientDisconnectGuard {
     fn drop(&mut self) {
+        let prev = self.active_clients.fetch_sub(1, Ordering::Relaxed);
+        if prev == 1 {
+            let _ = self.reannounce_tx.send(());
+        }
         let _ = self.event_tx.send(ObcEvent::ClientDisconnected {
             client_id: self.client_id,
         });
@@ -849,5 +905,56 @@ mod tests {
         // Nova tentativa de conexão na porta antiga deve falhar
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn client_can_reconnect_after_disconnect_and_reannounce_trigger() {
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+        let (out_tx, _) = broadcast::channel(16);
+        let status = Arc::new(RwLock::new(ObcDeviceStatus {
+            battery_pct: Some(80),
+            connected: true,
+        }));
+
+        let handle = start_openbikecontrol_server(
+            "ZwiftANT Play Reconnect".into(),
+            ev_tx,
+            out_tx,
+            status,
+            false,
+        )
+        .await
+        .expect("server starts");
+
+        // Primeira conexão -> desconecta (dispara ciclo de reanúncio)
+        let mut c1 = TcpStream::connect(("127.0.0.1", handle.port))
+            .await
+            .expect("first connect");
+        let mut buf = [0u8; 3];
+        c1.read_exact(&mut buf).await.expect("init status 1");
+        assert_eq!(buf, [0x02, 80, 0x01]);
+        drop(c1);
+
+        // Espera o evento de desconexão e aciona reannounce manual
+        let mut saw_disconnect = false;
+        for _ in 0..4 {
+            if let Ok(Some(ObcEvent::ClientDisconnected { .. })) =
+                tokio::time::timeout(Duration::from_secs(2), ev_rx.recv()).await
+            {
+                saw_disconnect = true;
+                break;
+            }
+        }
+        assert!(saw_disconnect);
+        handle.reannounce_mdns();
+
+        // Segunda conexão no mesmo listener continua funcionando normalmente
+        let mut c2 = TcpStream::connect(("127.0.0.1", handle.port))
+            .await
+            .expect("second connect");
+        c2.read_exact(&mut buf).await.expect("init status 2");
+        assert_eq!(buf, [0x02, 80, 0x01]);
+        drop(c2);
+        drop(handle);
     }
 }

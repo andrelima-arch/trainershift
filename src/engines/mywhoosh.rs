@@ -32,6 +32,13 @@ impl MyWhooshEngineHandles {
         }
         drop(self.obc);
     }
+
+    pub fn reannounce_mdns(&self) {
+        self.obc.reannounce_mdns();
+        if let Some(ref dircon) = self.dircon_ftms {
+            dircon.reannounce_mdns();
+        }
+    }
 }
 
 /// Sobe o servidor OpenBikeControl e, opcionalmente, o DirCon FTMS puro (sem `FC82`).
