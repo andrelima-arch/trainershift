@@ -20,6 +20,11 @@ use uuid::Uuid;
 
 pub const DIRCON_VERSION: u8 = 0x01;
 pub const DIRCON_DEFAULT_PORT: u16 = 36866;
+/// Número de série puramente numérico (10 dígitos no padrão Wahoo KICKR) para evitar
+/// `FormatException` em clientes DirCon estritos como o `WahooDirconManager` do MyWhoosh (`UInt64.Parse`).
+pub const DIRCON_SERIAL_NUMBER: &str = "1942000001";
+/// Endereço MAC no formato IEEE separado por `:` (compatível com Zwift e MyWhoosh).
+pub const DIRCON_MAC_ADDRESS: &str = "AA:BB:CC:DD:EE:01";
 
 // Opcodes WFTNP v1
 pub const MSG_DISCOVER_SERVICES: u8 = 0x01;
@@ -140,7 +145,7 @@ impl GattTable {
                     CharDef {
                         uuid: CHAR_SERIAL_NUMBER,
                         props: PROP_READ,
-                        read_value: b"ZWANT0001".to_vec(),
+                        read_value: DIRCON_SERIAL_NUMBER.as_bytes().to_vec(),
                     },
                     CharDef {
                         uuid: CHAR_FIRMWARE_REV,
@@ -455,8 +460,8 @@ fn register_mdns(
         DirConProfile::FtmsOnly => "1826,1818,180D,180A",
     };
     let props = [
-        ("serial-number", "ZWANT0001"),
-        ("mac-address", "AA-BB-CC-DD-EE-01"),
+        ("serial-number", DIRCON_SERIAL_NUMBER),
+        ("mac-address", DIRCON_MAC_ADDRESS),
         ("ble-service-uuids", uuids),
     ];
 
@@ -1481,5 +1486,24 @@ mod edge_case_tests {
         let z_uuids: Vec<Uuid> = zwift.services.iter().map(|s| s.uuid).collect();
         assert!(z_uuids.contains(&SVC_ZWIFT_FC82));
         assert!(z_uuids.contains(&SVC_ZWIFT_CUSTOM));
+    }
+
+    #[test]
+    fn dircon_mdns_identifiers_are_valid_for_strict_parsers() {
+        // MyWhoosh (WahooDirconManager.PairDevice) converte identificadores via UInt64.Parse
+        assert!(
+            DIRCON_SERIAL_NUMBER.parse::<u64>().is_ok(),
+            "serial-number deve ser puramente numérico"
+        );
+        let octets: Vec<&str> = DIRCON_MAC_ADDRESS.split(':').collect();
+        assert_eq!(octets.len(), 6, "mac-address deve usar separador ':'");
+        assert!(
+            u64::from_str_radix(&DIRCON_MAC_ADDRESS.replace(':', ""), 16).is_ok(),
+            "mac-address sem ':' deve ser hex válido para UInt64.Parse"
+        );
+
+        let table = GattTable::build("KICKR CORE 0001", DirConProfile::FtmsOnly);
+        let serial_char = table.char_map.get(&CHAR_SERIAL_NUMBER).expect("serial char");
+        assert_eq!(serial_char.read_value, DIRCON_SERIAL_NUMBER.as_bytes());
     }
 }
