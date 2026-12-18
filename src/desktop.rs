@@ -171,8 +171,15 @@ pub fn run_desktop_window(ui_port: u16) -> Result<()> {
         .build(&window)
         .context("Falha ao inicializar WebView2 para a interface gráfica")?;
 
-    let mut hud: Option<(wry::WebView, Window)> = None;
-    let mut last_position = None;
+    // Index zero is the original metrics bar. Route panels have no bridge handle.
+    let mut overlays: [Option<(wry::WebView, Window)>; 4] = Default::default();
+    let mut enabled = [true, false, false, false];
+    let positions_path = webview_data_dir().join("route-positions.json");
+    let mut positions: [Option<(i32, i32)>; 4] = std::fs::read(&positions_path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let mut visible = false;
     let hud_proxy = event_loop.create_proxy();
     event_loop.run_return(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -184,11 +191,12 @@ pub fn run_desktop_window(ui_port: u16) -> Result<()> {
                 ..
             } => {
                 if window_id == window.id() {
-                    hud = None;
+                    save_positions(&overlays, &mut positions, &positions_path);
+                    overlays.iter_mut().for_each(|entry| *entry = None);
                     *control_flow = ControlFlow::Exit;
                     return;
                 }
-                if !hud.as_ref().is_some_and(|(_, w)| w.id() == window_id) {
+                if !overlays.iter().flatten().any(|(_, w)| w.id() == window_id) {
                     return;
                 }
                 HudCommand::Hide
@@ -197,25 +205,19 @@ pub fn run_desktop_window(ui_port: u16) -> Result<()> {
         };
         let mut failed = false;
         match command {
-            HudCommand::Show if hud.is_none() => {
-                match open_hud(target, &window, &mut web_context, &url, hud_proxy.clone()) {
-                    Ok(overlay) => hud = Some(overlay),
-                    Err(error) => {
-                        tracing::warn!("HUD: {error:#}");
-                        failed = true;
-                    }
+            HudCommand::Show => visible = true,
+            HudCommand::Hide => visible = false,
+            HudCommand::Panels(mask) => {
+                for (i, value) in enabled.iter_mut().enumerate().skip(1) {
+                    *value = mask & (1 << (i - 1)) != 0;
                 }
-            }
-            // Drop WebView first, then the native window. No hidden socket or timer.
-            HudCommand::Hide => {
-                if let Some((_, overlay)) = &hud {
-                    last_position = overlay.outer_position().ok();
-                }
-                hud = None;
             }
             HudCommand::Overlay(id, action) => {
-                if let Some((_, overlay)) = &hud
-                    && overlay.id() == id
+                if let Some((i, (_, overlay))) = overlays
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, o)| o.as_ref().map(|pair| (i, pair)))
+                    .find(|(_, (_, w))| w.id() == id)
                 {
                     match action {
                         OverlayAction::Drag => {
@@ -226,18 +228,45 @@ pub fn run_desktop_window(ui_port: u16) -> Result<()> {
                             height,
                             locked,
                         } => {
-                            fit_hud(overlay, width, height, locked, last_position);
+                            let saved =
+                                positions[i].map(|(x, y)| tao::dpi::PhysicalPosition::new(x, y));
+                            fit_hud(overlay, width, height, locked, saved, i);
                         }
                     }
                 }
                 return;
             }
-            _ => {}
+            HudCommand::Status => {}
         }
-        let _ = webview.evaluate_script(&format!(
-            "window.setHudState?.({}, {failed})",
-            hud.is_some()
-        ));
+        if overlays
+            .iter()
+            .enumerate()
+            .any(|(i, o)| o.is_some() && (!visible || !enabled[i]))
+        {
+            save_positions(&overlays, &mut positions, &positions_path);
+        }
+        for (i, entry) in overlays.iter_mut().enumerate() {
+            if !visible || !enabled[i] {
+                *entry = None;
+            } else if entry.is_none() {
+                match open_hud(
+                    target,
+                    &window,
+                    &mut web_context,
+                    &url,
+                    hud_proxy.clone(),
+                    i,
+                ) {
+                    Ok(pair) => *entry = Some(pair),
+                    Err(error) => {
+                        tracing::warn!("HUD {i}: {error:#}");
+                        failed = true;
+                    }
+                }
+            }
+        }
+        visible = overlays.iter().any(Option::is_some);
+        let _ = webview.evaluate_script(&format!("window.setHudState?.({}, {failed})", visible));
     });
 
     Ok(())
@@ -248,6 +277,7 @@ enum HudCommand {
     Show,
     Hide,
     Status,
+    Panels(u8),
     Overlay(WindowId, OverlayAction),
 }
 
@@ -280,7 +310,31 @@ fn hud_command(origin: &str, port: u16, body: &str) -> Option<HudCommand> {
         "hud:show" => Some(HudCommand::Show),
         "hud:hide" => Some(HudCommand::Hide),
         "hud:status" => Some(HudCommand::Status),
+        _ if body.starts_with("hud:panels:") => body
+            .strip_prefix("hud:panels:")?
+            .parse::<u8>()
+            .ok()
+            .filter(|m| *m < 8)
+            .map(HudCommand::Panels),
         _ => None,
+    }
+}
+
+fn save_positions(
+    overlays: &[Option<(wry::WebView, Window)>],
+    positions: &mut [Option<(i32, i32)>; 4],
+    path: &std::path::Path,
+) {
+    for (i, entry) in overlays.iter().enumerate() {
+        if let Some((_, w)) = entry
+            && w.is_visible()
+            && let Ok(p) = w.outer_position()
+        {
+            positions[i] = Some((p.x, p.y));
+        }
+    }
+    if let Ok(data) = serde_json::to_vec(&positions) {
+        let _ = std::fs::write(path, data);
     }
 }
 
@@ -290,6 +344,7 @@ fn open_hud(
     context: &mut WebContext,
     url: &str,
     proxy: EventLoopProxy<HudCommand>,
+    panel: usize,
 ) -> Result<(wry::WebView, Window)> {
     let monitor = main
         .current_monitor()
@@ -323,7 +378,11 @@ fn open_hud(
     #[cfg(windows)]
     remove_hud_frame(&window);
     let id = window.id();
-    let page = format!("{url}/hud");
+    let page = if panel == 0 {
+        format!("{url}/hud")
+    } else {
+        format!("{url}/route-panel?id={panel}")
+    };
     let view = WebViewBuilder::new_with_web_context(context)
         .with_url(&page)
         .with_ipc_handler(move |req| {
@@ -345,6 +404,7 @@ fn fit_hud(
     height: u32,
     locked: bool,
     saved: Option<tao::dpi::PhysicalPosition<i32>>,
+    panel: usize,
 ) {
     let first = !window.is_visible();
     let scale = window.scale_factor();
@@ -371,8 +431,19 @@ fn fit_hud(
         let mut p = position
             .filter(|_| restore)
             .unwrap_or(tao::dpi::PhysicalPosition::new(
-                origin.x + dx / 2,
-                origin.y + dy - (70. * scale) as i32,
+                origin.x
+                    + match panel {
+                        1 => 20,
+                        2 => dx / 2,
+                        3 => dx - 20,
+                        _ => dx / 2,
+                    },
+                origin.y
+                    + if panel == 0 {
+                        dy - (70. * scale) as i32
+                    } else {
+                        30
+                    },
             ));
         p.x = p.x.clamp(origin.x, origin.x + dx);
         p.y = p.y.clamp(origin.y, origin.y + dy);
@@ -493,6 +564,11 @@ fn hud_only_accepts_desktop_commands_from_current_local_page() {
         hud_command(root, 7878, "hud:status"),
         Some(HudCommand::Status)
     );
+    assert_eq!(
+        hud_command(root, 7878, "hud:panels:7"),
+        Some(HudCommand::Panels(7))
+    );
+    assert_eq!(hud_command(root, 7878, "hud:panels:8"), None);
     assert_eq!(hud_command(root, 7879, "hud:show"), None);
     assert_eq!(hud_command(root, 7878, "shift"), None);
     assert_eq!(hud_command("https://example.org", 7878, "hud:show"), None);
