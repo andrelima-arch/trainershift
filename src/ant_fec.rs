@@ -140,6 +140,17 @@ struct FecTxScheduler {
     consecutive_res_tx: u8,
 }
 
+// Cada recepção FE-C libera no máximo um envio no período de 4 Hz.
+// A conexão lógica dura 6 s, mas não há slot de TX garantido durante a busca.
+#[derive(Default)]
+struct FecTxSlot(Option<Instant>);
+
+impl FecTxSlot {
+    fn available(&self, now: Instant) -> bool {
+        self.0.is_some_and(|rx| now.duration_since(rx) < Duration::from_millis(250))
+    }
+}
+
 impl FecTxScheduler {
     fn new(now: Instant) -> Self {
         Self {
@@ -1539,6 +1550,7 @@ fn run_ant_session(
 
     // Estado da fila TX de 1 pacote em voo (Canal 0 FE-C, respeita o slot de 4 Hz / 250 ms do ANT+)
     let mut tx_sched = FecTxScheduler::new(Instant::now());
+    let mut tx_slot = FecTxSlot::default();
 
     let mut page19 = Page19Tracker::new(Instant::now());
     let mut latest_speed_kmh: f64 = 0.0;
@@ -1590,17 +1602,19 @@ fn run_ant_session(
 
                         if ref_msg == 0x01 {
                             if ch == CH_FEC {
+                                if matches!(code, EVENT_RX_SEARCH_TIMEOUT | EVENT_CHANNEL_CLOSED | EVENT_RX_FAIL_GO_TO_SEARCH) {
+                                    tx_slot = FecTxSlot::default();
+                                    tx_sched.clear_in_flight();
+                                }
                                 match code {
                                     EVENT_RX_SEARCH_TIMEOUT => {
                                         info!("Busca ANT+ FE-C atingiu timeout — reabrindo canal...");
                                     }
                                     EVENT_CHANNEL_CLOSED => {
                                         info!("Canal 0 ANT+ FE-C fechou — reabrindo automaticamente...");
-                                        tx_sched.clear_in_flight();
                                         let _ = send_ant(transport, MSG_OPEN_CHANNEL, &[CH_FEC]);
                                     }
                                     EVENT_RX_FAIL_GO_TO_SEARCH => {
-                                        tx_sched.clear_in_flight();
                                         debug!("ANT+ FE-C perdeu sincronia com o rolo — voltando para busca...");
                                     }
                                     EVENT_TRANSFER_TX_COMPLETED => {
@@ -1654,6 +1668,7 @@ fn run_ant_session(
 
                         if ch == CH_FEC {
                             last_rx_time = Instant::now();
+                            tx_slot = FecTxSlot(Some(last_rx_time));
 
                             // Extrai Device ID da extensão se presente (flag bit 7 = 0x80)
                             if let Some(id) = extended_device_id(&payload)
@@ -1791,10 +1806,11 @@ fn run_ant_session(
         }
 
         // Escalonador TX ANT+ (1 pacote ACKNOWLEDGED_DATA por vez — sem colisões no canal 4 Hz)
-        if trainer_connected {
-            let now = Instant::now();
+        let now = Instant::now();
+        if trainer_connected && tx_slot.available(now) {
             let cmd = *cmd_rx.borrow();
             if let Some((kind, page)) = tx_sched.select_next(cmd, now) {
+                tx_slot = FecTxSlot::default();
                 let mut tx_payload = [0u8; 9];
                 tx_payload[0] = 0x00; // Canal 0
                 tx_payload[1..9].copy_from_slice(&page);
@@ -1814,6 +1830,18 @@ fn run_ant_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fec_tx_requires_fresh_reception_even_before_disconnect_timeout() {
+        let now = Instant::now();
+        assert!(!FecTxSlot::default().available(now));
+        let slot = FecTxSlot(Some(now));
+        assert!(slot.available(now + Duration::from_millis(249)));
+        assert!(!slot.available(now + Duration::from_millis(250)));
+        assert!(!slot.available(now + Duration::from_secs(5)));
+        let recovered = now + Duration::from_secs(5);
+        assert!(FecTxSlot(Some(recovered)).available(recovered));
+    }
 
     #[test]
     fn ant_frame_checksum_and_parser_roundtrip() {
