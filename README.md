@@ -75,6 +75,7 @@ ZwiftANT reads your ANT+ FE-C trainer (and optional ANT+ HRM on Channel 1) over 
 <summary><strong>Settings, automatic workout logs &amp; CLI modes</strong></summary>
 
 - **Portable storage:** `zwift-ant.json` and `logs/` are saved in the same folder as `zwift-ant.exe`.
+- **Training zones (Settings):** enter your FTP and max heart rate to colour power (Zwift's six zones, from a 3 s average so it does not flicker) and heart rate (five zones) on the HUD and the cockpit, with a Z1–Z6 badge. 0 turns it off. If the Zwift log has your FTP, Settings offers to use it.
 - **Signal health (Logs tab):** ANT+ packet loss and received rate for the trainer and heart-rate strap over the last 30 s, how long the trainer takes to confirm commands (and gear or grade changes), and how often the power filters stepped in (isolated 0 W held, power recovered from accumulated energy, frozen buffer zeroed). The Devices card shows the same quality as a badge.
 - **Automatic logs:** every launch automatically records a session log in `logs/treino_YYYYMMDD_HHMMSS.jsonl` (toggle/split manually with `L`).
 - **Live Settings (⚙️ or `,`):**

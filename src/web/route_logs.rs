@@ -203,6 +203,8 @@ struct Parser {
     /// After an any-point drop-in at checkpoint `a`, Zwift numbers checkpoints from
     /// the drop-in point: `Hit checkpoint k` is really checkpoint `a + k`.
     anchor: Option<u32>,
+    /// Latest `profile_ftp` seen in the log.
+    ftp: Option<u16>,
 }
 
 /// Route checkpoint for the `k`-th checkpoint after an any-point drop-in at `anchor`.
@@ -222,6 +224,15 @@ const LIVE_EVENTS: usize = 300;
 
 impl Parser {
     fn line(&mut self, line: &str) {
+        if let Some((_, text)) = line.split_once("profile_ftp: ") {
+            if let Ok(w) = text.trim().parse::<u16>()
+                && crate::config::sanitize_ftp(w) == w
+                && w > 0
+            {
+                self.ftp = Some(w);
+            }
+            return;
+        }
         if line.contains("[Route] Route stats: ") {
             if let (
                 Some((l, p, a)),
@@ -348,6 +359,7 @@ impl Parser {
                 || line.contains("[GameState]")
                 || line.contains("DROP IN LateJoin")
                 || line.contains("DROP IN Any-point")
+                || line.contains("profile_ftp: ")
             {
                 self.line(line);
             }
@@ -413,6 +425,10 @@ fn newest(candidates: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
 pub(super) struct Timeline {
     modified: u64,
     events: Vec<Event>,
+    /// Rider's FTP from the Zwift profile, when the log mentions it
+    /// (`profile_ftp: 256` in pace-partner analytics). Only a suggestion for Settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ftp: Option<u16>,
 }
 
 static CACHE: Mutex<Option<HashMap<PathBuf, Parser>>> = Mutex::new(None);
@@ -436,7 +452,11 @@ fn read(slot: u8) -> Option<Timeline> {
     } else {
         parser.events.clone()
     };
-    Some(Timeline { modified, events })
+    Some(Timeline {
+        modified,
+        events,
+        ftp: parser.ftp,
+    })
 }
 
 /// Reads only what was appended since the last call. Zwift rotates logs by
@@ -922,4 +942,18 @@ fn anchored_checkpoints_wrap_at_the_finish_and_count_a_lap() {
     ] {
         assert!(event(bad).is_none(), "{bad}");
     }
+}
+
+#[test]
+fn reads_the_profile_ftp_for_a_settings_suggestion() {
+    let mut p = Parser::default();
+    p.feed(b"[20:13:30] PacePartnerAnalytics:    profile_ftp: 256\r\r\n");
+    assert_eq!(p.ftp, Some(256));
+    // Later values win; implausible ones are ignored.
+    p.feed(b"[21:00:00] PacePartnerAnalytics:    profile_ftp: 262\r\r\n");
+    p.feed(b"[21:00:01] PacePartnerAnalytics:    profile_ftp: 0\r\r\n");
+    p.feed(b"[21:00:02] PacePartnerAnalytics:    profile_ftp: 9999\r\r\n");
+    p.feed(b"[21:00:03] PacePartnerAnalytics:    profile_ftp: x\r\r\n");
+    assert_eq!(p.ftp, Some(262));
+    assert!(p.events.is_empty());
 }

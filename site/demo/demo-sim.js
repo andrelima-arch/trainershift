@@ -147,6 +147,8 @@
       advertised_name: initialStartupName,
       preferred_ant_device_id: 0,
       preferred_hrm_device_id: 0,
+      ftp_w: 250,
+      max_hr_bpm: 190,
       global_shift: {
         keyboard: true,
         up_key: 0xdd,
@@ -394,6 +396,13 @@
         tel.gear_source = "Demo";
         recompute(false);
         pushLog("INFO", `Virtual gear -> ${next}/24 (ratio ${tel.zwift_gear_ratio.toFixed(2)})`);
+        break;
+      }
+      case "/api/zones": {
+        const ftp = Math.round(Number(body.ftp_w) || 0);
+        const hr = Math.round(Number(body.max_hr_bpm) || 0);
+        cfg.ftp_w = ftp >= 50 && ftp <= 600 ? ftp : 0;
+        cfg.max_hr_bpm = hr >= 100 && hr <= 230 ? hr : 0;
         break;
       }
       case "/api/global-shift": {

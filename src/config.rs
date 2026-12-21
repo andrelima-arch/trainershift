@@ -202,6 +202,22 @@ pub struct AppConfig {
     /// Troca de marcha global por teclado/gamepad
     #[serde(default)]
     pub global_shift: GlobalShiftConfig,
+    /// FTP em watts para as cores de zona de potência (0 = sem cores)
+    #[serde(default)]
+    pub ftp_w: u16,
+    /// Frequência cardíaca máxima para as cores de zona de FC (0 = sem cores)
+    #[serde(default)]
+    pub max_hr_bpm: u8,
+}
+
+/// FTP aceito: 0 (desligado) ou 50–600 W.
+pub fn sanitize_ftp(w: u16) -> u16 {
+    if (50..=600).contains(&w) { w } else { 0 }
+}
+
+/// FC máxima aceita: 0 (desligado) ou 100–230 bpm.
+pub fn sanitize_max_hr(bpm: u8) -> u8 {
+    if (100..=230).contains(&bpm) { bpm } else { 0 }
 }
 
 fn default_gear_factor() -> f64 {
@@ -289,6 +305,8 @@ impl Default for AppConfig {
             min_grade_pct: default_min_grade_pct(),
             max_grade_pct: default_max_grade_pct(),
             global_shift: GlobalShiftConfig::default(),
+            ftp_w: 0,
+            max_hr_bpm: 0,
         }
     }
 }
@@ -340,6 +358,8 @@ impl AppConfig {
         self.advertised_name = sanitize_advertised_name(&self.advertised_name);
         self.mywhoosh_obc_name = sanitize_obc_name(&self.mywhoosh_obc_name);
         self.global_shift.sanitize();
+        self.ftp_w = sanitize_ftp(self.ftp_w);
+        self.max_hr_bpm = sanitize_max_hr(self.max_hr_bpm);
     }
 }
 
@@ -458,6 +478,22 @@ mod tests {
         g.sanitize();
         assert_eq!((g.up_key, g.down_key), (0xAF, 0xAE));
         assert_eq!((g.pad_up, g.pad_down), (PadButton::Rb, PadButton::Lb));
+    }
+
+    #[test]
+    fn zones_are_off_by_default_and_reject_implausible_values() {
+        let legacy: AppConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!((legacy.ftp_w, legacy.max_hr_bpm), (0, 0));
+        for (w, ok) in [(0, 0), (49, 0), (50, 50), (256, 256), (600, 600), (601, 0), (u16::MAX, 0)] {
+            assert_eq!(sanitize_ftp(w), ok, "{w}");
+        }
+        for (b, ok) in [(0, 0), (99, 0), (100, 100), (190, 190), (230, 230), (231, 0)] {
+            assert_eq!(sanitize_max_hr(b), ok, "{b}");
+        }
+        let mut cfg: AppConfig =
+            serde_json::from_str(r#"{"ftp_w": 9000, "max_hr_bpm": 185}"#).unwrap();
+        cfg.sanitize();
+        assert_eq!((cfg.ftp_w, cfg.max_hr_bpm), (0, 185));
     }
 
     #[test]

@@ -23,10 +23,14 @@
   <section><span></span><b>—</b>%</section>
   <section hidden><span></span><b>—</b></section>
 </main>
+<script src="/zones.js"></script>
 <script>
   const panel = document.querySelector("main");
   const cells = [...panel.children];
   let locked = false;
+  let labels = [];
+  const zones = window.zwiftAntZones;
+  const smooth = zones?.createSmoother(3);
   let lastFit;
   function fit() {
     const message = JSON.stringify({
@@ -43,7 +47,7 @@
   };
   function configure() {
     const pt = localStorage.getItem("zwiftant-lang") === "pt";
-    const labels = pt ? ["Potência","Cadência","FC","Marcha","Inclinação","W/kg"]
+    labels = pt ? ["Potência","Cadência","FC","Marcha","Inclinação","W/kg"]
                       : ["Power","Cadence","HR","Gear","Grade","W/kg"];
     let options;
     try { options = JSON.parse(localStorage.getItem("zwiftant-hud")); } catch {}
@@ -61,7 +65,19 @@
   new ResizeObserver(fit).observe(panel);
   window.addEventListener("storage", configure);
 
-  function display({devices: d, telemetry: t} = {}) {
+  // Cor por zona (só quando FTP / FC máxima estão configurados nas Configurações).
+  function zoneOf(d, t, c) {
+    if (!zones) return [null, null];
+    const ride = d?.trainer_connected && t;
+    const watts = smooth(ride ? Number(t.power_watts) : NaN, Date.now() / 1000);
+    const power = ride ? zones.powerZone(watts, c?.ftp_w) : null;
+    const hr = d?.hrm_connected ? zones.hrZone(Number(t?.heart_rate_bpm), c?.max_hr_bpm) : null;
+    return [power, hr];
+  }
+  function display({devices: d, telemetry: t, config: c} = {}) {
+    const [power, hr] = zoneOf(d, t, c);
+    const colors = [zones?.powerColor(power), null, zones?.hrColor(hr), null, null, zones?.powerColor(power)];
+    const tags = [power, null, hr, null, null, power];
     const ride = d?.trainer_connected && t;
     const values = [
       ride ? t.power_watts : null,
@@ -72,7 +88,11 @@
         ? (t.zwift_grade_pct > 0 ? "+" : "") + t.zwift_grade_pct.toFixed(1) : null,
       ride && t.rider_weight_kg > 0 ? (t.power_watts / t.rider_weight_kg).toFixed(2) : null,
     ];
-    cells.forEach((cell, i) => { cell.lastElementChild.textContent = values[i] ?? "—"; });
+    cells.forEach((cell, i) => {
+      cell.lastElementChild.textContent = values[i] ?? "—";
+      cell.lastElementChild.style.color = colors[i] || "";
+      cell.firstElementChild.textContent = labels[i] + (tags[i] ? " · Z" + tags[i] : "");
+    });
   }
   function connect() {
     const socket = new WebSocket("ws://" + location.host + "/ws");
