@@ -35,6 +35,10 @@
     estimated: ["Estimativa", "Estimated"],
     modelled: ["Potência + checkpoints", "Power + checkpoints"],
     flat: ["Fora de subida", "Outside a climb"],
+    next500: ["Próximos 500 m", "Next 500 m"],
+    gear: ["Marcha sugerida", "Suggested gear"],
+    now: ["agora", "now"],
+    cadence: ["Cadência alvo", "Target cadence"],
     active: ["Subida atual", "Current climb"],
     lap: ["Volta", "Lap"],
     leadin: ["Lead-in até a largada", "Lead-in to the start"],
@@ -49,7 +53,7 @@
   const fields = {
     map: ["graph", "done", "left"],
     profile: ["graph", "gain", "ahead"],
-    climb: ["graph", "grade", "avg", "max", "length", "summit", "rise", "eta", "next"],
+    climb: ["graph", "grade", "next500", "gear", "avg", "max", "length", "summit", "rise", "eta", "next"],
   };
   const pt = () => localStorage.getItem("zwiftant-lang") === "pt";
   const tr = (id) => labels[id][pt() ? 0 : 1];
@@ -65,6 +69,7 @@
           size: 100,
           opacity: 85,
           zoom: 1,
+          cadence: 90,
           enabled: false,
           ...saved?.[id],
         },
@@ -264,6 +269,37 @@
     };
   }
 
+  // Same table and wheel as src/physics.rs (checked by scripts/test-routes.mjs).
+  const GEARS = [
+    0.75, 0.87, 0.99, 1.11, 1.23, 1.38, 1.53, 1.68, 1.86, 2.04, 2.22, 2.4, 2.61, 2.82, 3.03, 3.24, 3.49, 3.74, 3.99,
+    4.24, 4.54, 4.84, 5.14, 5.49,
+  ];
+  const WHEEL_M = 2.105;
+
+  // Points and average grade from `index` to `metres` ahead (clamped to the finish).
+  function ahead(route, index, metres = 500) {
+    const last = route.points.length - 1,
+      from = clamp(index, 0, last),
+      to = clamp(from + Math.round(metres / route.step), 0, last);
+    if (to <= from) return null;
+    return { from, to, avg: (100 * (route.points[to].z - route.points[from].z)) / ((to - from) * route.step) };
+  }
+
+  // Virtual gear (1-24) that holds `cadence` rpm at the speed the rider's power
+  // gives on the next ~200 m; null without power data.
+  function suggestGear(route, index, fix, cadence = 90) {
+    const span = ahead(route, index, 200);
+    if (!span || !(fix?.power > 0) || !(fix.mass > 0) || !(cadence > 0)) return null;
+    const v = (fix.k ?? 1) * speed(fix.power, fix.mass, span.avg);
+    if (v < 1) return null;
+    const ratio = v / ((cadence / 60) * WHEEL_M);
+    let best = 0;
+    GEARS.forEach((r, i) => {
+      if (Math.abs(r - ratio) < Math.abs(GEARS[best] - ratio)) best = i;
+    });
+    return best + 1;
+  }
+
   // Seconds to cover route points [from, to] at a steady power, or null.
   function climbTime(route, from, to, fix) {
     if (!(fix?.power > 0) || !(fix.mass > 0)) return null;
@@ -277,7 +313,19 @@
   }
 
   if (typeof module !== "undefined") {
-    module.exports = { analyze, decode, timeline, locate, speed, createTracker, climbTime };
+    module.exports = {
+      analyze,
+      decode,
+      timeline,
+      locate,
+      speed,
+      createTracker,
+      climbTime,
+      ahead,
+      suggestGear,
+      GEARS,
+      WHEEL_M,
+    };
     return;
   }
 
@@ -343,7 +391,7 @@
         item.innerHTML = `<div class="hud-options">${checkbox("enabled")}</div>
           <details style="font-size:13px;margin-top:5px" ${expanded[i + 1] ? "open" : ""}><summary style="cursor:pointer">${tr("settings")} · ${tr(id)}</summary>
           <div class="hud-options" style="padding-top:10px">${fields[id].map(checkbox).join("")}
-          ${slider("size", 75, 125, 5)}${slider("opacity", 0, 100, 5)}${id === "map" ? slider("zoom", 1, 6, 1) : ""}</div></details>`;
+          ${slider("size", 75, 125, 5)}${slider("opacity", 0, 100, 5)}${id === "map" ? slider("zoom", 1, 6, 1) : ""}${id === "climb" ? slider("cadence", 70, 110, 5) : ""}</div></details>`;
         item.oninput = ({ target }) => {
           const f = target.dataset.field;
           o[f] = target.type === "range" ? Number(target.value) : target.checked;
@@ -364,7 +412,11 @@
       const s = window.zwiftAntState,
         t = s?.telemetry;
       if (!s?.devices?.trainer_connected || !t) return null;
-      return { power: t.power_watts, mass: (t.rider_weight_kg || 75) + (t.bike_weight_kg || 8) };
+      return {
+        power: t.power_watts,
+        mass: (t.rider_weight_kg || 75) + (t.bike_weight_kg || 8),
+        gear: t.virtual_gear >= 1 && t.virtual_gear <= 24 ? t.virtual_gear : null,
+      };
     }
 
     // One polling loop shared by every visible window. Replay never feeds the bridge.
@@ -396,7 +448,7 @@
             const route = fix && ride ? routeFor(await catalog(), fix) : null;
             if (token !== generation) return;
             fix = track(fix, ride, route, performance.now() / 1000);
-            if (fix && ride) fix.mass = ride.mass;
+            if (fix && ride) Object.assign(fix, { mass: ride.mass, gear: ride.gear });
           }
         } catch {
           /* A missing or rotated log clears the previous estimate. */
@@ -436,7 +488,7 @@
   };
 
   const color = (g) => (g < 0 ? "#4ab7ff" : g < 3 ? "#44e5c1" : g < 6 ? "#ffdb65" : g < 9 ? "#ff9348" : "#ff586e");
-  function draw(points, index, zoom, climbs = []) {
+  function draw(points, index, zoom, climbs = [], minRise = 1) {
     const w = 560,
       h = id === "map" ? 316 : 156,
       pad = 18;
@@ -446,9 +498,11 @@
     const xs = points.map((p) => (id === "map" ? p.x : p.distance)),
       ys = points.map((p) => (id === "map" ? p.y : -p.z));
     const x0 = Math.min(...xs),
-      y0 = Math.min(...ys);
-    const dx = Math.max(1, Math.max(...xs) - x0),
-      dy = Math.max(1, Math.max(...ys) - y0);
+      dx = Math.max(1, Math.max(...xs) - x0);
+    // A short flat preview keeps a minimum height range so 1% does not look like a wall.
+    const rise = Math.max(...ys) - Math.min(...ys),
+      dy = Math.max(1, minRise, rise),
+      y0 = Math.min(...ys) - (dy - Math.max(1, rise));
     const scale = Math.min((w - 2 * pad) / dx, (h - 2 * pad) / dy) * zoom;
     const x = (i) =>
       id === "map"
@@ -585,7 +639,11 @@
       p = points[index];
     const active = climbs.find((c) => distance >= c.start * step && distance < c.end * step);
     const next = climbs.find((c) => c.start * step > distance);
+    const soon = ahead(route, index);
+    const gear = suggestGear(route, index, fix, o.cadence);
     const values = {
+      next500: soon ? pct(soon.avg) : undefined,
+      gear: gear === null ? "—" : gear + (fix.gear ? ` · ${tr("now")} ${fix.gear}` : ""),
       done: km(distance),
       left: km(length - distance),
       gain: meters(p.gain),
@@ -608,10 +666,11 @@
       });
     }
     if (id === "climb" && !fix.stale)
-      $("footer").textContent = active ? (active.name ? active.name : tr("active")) : tr("flat");
-    if (o.graph !== false && (id !== "climb" || active)) {
+      $("footer").textContent = active ? active.name || tr("active") : `${tr("flat")} · ${tr("next500")}`;
+    if (o.graph !== false && (id !== "climb" || active || soon)) {
       canvas.hidden = false;
-      if (id === "climb") draw(points.slice(active.start, active.end + 1), index - active.start, 1);
+      if (id === "climb" && active) draw(points.slice(active.start, active.end + 1), index - active.start, 1);
+      else if (id === "climb") draw(points.slice(soon.from, soon.to + 1), 0, 1, [], 25);
       else draw(points, index, o.zoom, id === "profile" ? climbs.filter((c) => c.name) : []);
     }
     cells(values);
