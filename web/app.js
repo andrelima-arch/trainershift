@@ -46,6 +46,29 @@ const I18N = {
     hudGear: "Marcha", hudGrade: "Inclinação",
     hudLayoutLabel: "Formato",
     hudLock: "Travar posição e passar os cliques para o jogo",
+    eyebrowSignal: "ANT+ · últimos 30 s",
+    titleSignal: "Saúde do sinal",
+    btnSignalReset: "Zerar",
+    sigTrainer: "Rolo (FE-C)",
+    sigHrm: "Monitor cardíaco (HRM)",
+    sigCommands: "Comandos ao rolo",
+    sigFilters: "Filtros de potência (sessão)",
+    sigLoss: "Perda de pacotes",
+    sigRate: "Taxa recebida",
+    sigLast: "Último pacote",
+    sigSearches: "Quedas de sincronia",
+    sigRestarts: "Reinícios do dongle",
+    sigAcked: "Confirmados / falhas",
+    sigAck: "Confirmação (mediana · máx.)",
+    sigShift: "Marcha/inclinação → rolo",
+    sigZero: "0 W isolado segurado",
+    sigAccum: "Recuperado por energia acumulada",
+    sigFrozen: "Buffer congelado zerado",
+    sigQuality: { good: "Bom", fair: "Instável", poor: "Ruim", none: "Sem dados" },
+    sigSummary: (q) => `Sinal do rolo: ${q}`,
+    sigSim: "Simulador ativo · sem rádio ANT+",
+    sigDemo: "Prévia sem hardware",
+    sigAgo: (s) => `há ${s < 10 ? s.toFixed(1) : Math.round(s)} s`,
     secGlobalShift: "Marcha com o jogo em primeiro plano",
     hintGlobalShift:
       "Troque marcha pelo teclado, controle remoto ou gamepad com o Zwift em foco. As teclas de marcha só deixam de chegar ao jogo quando trocam a marcha.",
@@ -234,6 +257,29 @@ const I18N = {
     hudGear: "Gear", hudGrade: "Grade",
     hudLayoutLabel: "Layout",
     hudLock: "Lock position and pass clicks through to the game",
+    eyebrowSignal: "ANT+ · last 30 s",
+    titleSignal: "Signal health",
+    btnSignalReset: "Reset",
+    sigTrainer: "Trainer (FE-C)",
+    sigHrm: "Heart rate (HRM)",
+    sigCommands: "Commands to the trainer",
+    sigFilters: "Power filters (session)",
+    sigLoss: "Packet loss",
+    sigRate: "Received rate",
+    sigLast: "Last packet",
+    sigSearches: "Sync drops",
+    sigRestarts: "Dongle restarts",
+    sigAcked: "Confirmed / failed",
+    sigAck: "Confirmation (median · max)",
+    sigShift: "Gear/grade → trainer",
+    sigZero: "Isolated 0 W held",
+    sigAccum: "Recovered from accumulated power",
+    sigFrozen: "Frozen buffer zeroed",
+    sigQuality: { good: "Good", fair: "Unstable", poor: "Poor", none: "No data" },
+    sigSummary: (q) => `Trainer signal: ${q}`,
+    sigSim: "Simulator on · no ANT+ radio",
+    sigDemo: "Preview without hardware",
+    sigAgo: (s) => `${s < 10 ? s.toFixed(1) : Math.round(s)} s ago`,
     secGlobalShift: "Shift with the game in front",
     hintGlobalShift:
       "Shift gears from the keyboard, a remote or a gamepad while Zwift has the focus. The shift keys are kept from the game only when they change gear.",
@@ -1687,6 +1733,79 @@ el("btnCopyLogs").addEventListener("click", async () => {
   } catch (_) {}
 });
 
+// Saúde do sinal ANT+ (perda de pacotes, confirmação de comandos, filtros de potência)
+function signalRows(rows) {
+  return rows
+    .map(([label, value]) => `<div><dt>${t(label)}</dt><dd>${value}</dd></div>`)
+    .join("");
+}
+
+function renderSignal(sig, mode) {
+  const quality = (q) => t("sigQuality")[q] ?? q;
+  const pct = (link) => (link.loss_pct == null ? "—" : `${link.loss_pct.toFixed(1)}%`);
+  const hz = (link) => (link.packets ? `${link.rate_hz.toFixed(1)} Hz` : "—");
+  const ms = (v) => (v == null ? "—" : `${v} ms`);
+  const chip = (id, link, visible) => {
+    const node = el(id);
+    node.classList.toggle("hidden", !visible || link.quality === "none");
+    node.className = node.className.replace(/\bsig-(good|fair|poor)\b/g, "").trim();
+    if (visible && link.quality !== "none") {
+      node.classList.add(`sig-${link.quality}`);
+      node.textContent = `${quality(link.quality)} · ${pct(link)}`;
+    }
+  };
+  const summary = el("sigSummary");
+  summary.className = "soft-chip";
+  if (mode !== "live" || !sig) {
+    summary.textContent = t(mode === "demo" ? "sigDemo" : "sigSim");
+    ["sigFec", "sigHrm", "sigTx", "sigFilters"].forEach((id) => (el(id).innerHTML = ""));
+    el("sigChipTrainer").classList.add("hidden");
+    el("sigChipHrm").classList.add("hidden");
+    return;
+  }
+  summary.textContent = t("sigSummary", quality(sig.fec.quality));
+  if (sig.fec.quality !== "none") summary.classList.add(`sig-${sig.fec.quality}`);
+  el("sigFec").innerHTML = signalRows([
+    ["sigLoss", `${pct(sig.fec)} (${sig.fec.missed}/${sig.fec.packets + sig.fec.missed})`],
+    ["sigRate", hz(sig.fec)],
+    ["sigLast", sig.last_packet_s == null ? "—" : t("sigAgo", sig.last_packet_s)],
+    ["sigSearches", sig.searches],
+    ["sigRestarts", sig.stick_restarts],
+  ]);
+  el("sigHrm").innerHTML = signalRows([
+    ["sigLoss", `${pct(sig.hrm)} (${sig.hrm.missed}/${sig.hrm.packets + sig.hrm.missed})`],
+    ["sigRate", hz(sig.hrm)],
+  ]);
+  el("sigTx").innerHTML = signalRows([
+    ["sigAcked", `${sig.tx_acked} / ${sig.tx_failed}`],
+    ["sigAck", sig.ack_ms == null ? "—" : `${ms(sig.ack_ms)} · ${ms(sig.ack_ms_max)}`],
+    ["sigShift", ms(sig.shift_ms)],
+  ]);
+  el("sigFilters").innerHTML = signalRows([
+    ["sigZero", sig.zero_filtered],
+    ["sigAccum", sig.accum_recovered],
+    ["sigFrozen", sig.frozen],
+  ]);
+  chip("sigChipTrainer", sig.fec, Boolean(latestState?.devices?.trainer_connected));
+  chip("sigChipHrm", sig.hrm, Boolean(latestState?.devices?.hrm_connected));
+}
+
+async function refreshSignal() {
+  if (getDemoBackend()) return renderSignal(null, "demo");
+  if (latestState?.config?.simulator_mode) return renderSignal(null, "sim");
+  try {
+    const res = await fetch("/api/signal");
+    if (res.ok) renderSignal(await res.json(), "live");
+  } catch (_) {}
+}
+
+el("btnSignalReset").addEventListener("click", async () => {
+  try {
+    const res = await fetch("/api/signal/reset", { method: "POST" });
+    if (res.ok) renderSignal(await res.json(), "live");
+  } catch (_) {}
+});
+
 // Troca de marcha global (teclado/gamepad com o jogo em primeiro plano)
 const GS_DEFAULT = {
   keyboard: true,
@@ -1894,3 +2013,5 @@ fetchState();
 connectWebSocket();
 fetchLogs();
 setInterval(fetchLogs, 1500);
+refreshSignal();
+setInterval(refreshSignal, 1000);

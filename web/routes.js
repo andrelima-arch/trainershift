@@ -185,6 +185,23 @@
       since: time - since,
     });
     if (off && (!p || p.time < off.time)) return name ? waiting("off", off.time) : null;
+    // A drop-in names the checkpoint already passed: with the route's checkpoint
+    // count the position is known at once, before the next checkpoint arrives.
+    const total = route?.checkpoints;
+    if (joining && join.index > 0 && total > 1 && join.index <= total) {
+      const age = time - join.time;
+      return {
+        ...base,
+        phase: "route",
+        lap: join.lap ?? 1,
+        index: join.index,
+        total,
+        progress: clamp((join.index - 1) / (total - 1), 0, 1),
+        rate: 0,
+        stale: age > 90,
+        since: age,
+      };
+    }
     if (joining) return waiting("joining", join.time);
     if (!p) {
       if (!route) return null;

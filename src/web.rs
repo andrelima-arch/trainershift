@@ -72,6 +72,17 @@ pub fn router(state: WebState) -> Router {
         .route("/api/gear", post(api_set_gear))
         .route("/api/global-shift", post(api_global_shift))
         .route(
+            "/api/signal",
+            get(|| async { Json(crate::signal::snapshot()) }),
+        )
+        .route(
+            "/api/signal/reset",
+            post(|| async {
+                crate::signal::reset();
+                Json(crate::signal::snapshot())
+            }),
+        )
+        .route(
             "/api/global-shift/status",
             get(|| async { Json(crate::global_shift::status()) }),
         )

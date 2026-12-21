@@ -465,6 +465,7 @@
               <div class="device-name" data-i18n="devTrainer">Smart Trainer FE-C</div>
               <div class="device-desc" id="txtTrainer">Waiting for ANT+ FE-C Smart Trainer...</div>
             </div>
+            <span id="sigChipTrainer" class="sig-chip hidden"></span>
           </div>
 
           <div class="device-row">
@@ -478,6 +479,7 @@
               <div class="device-name" data-i18n="devHrm">Heart Rate (ANT+ HRM)</div>
               <div class="device-desc" id="txtHrm">Searching for ANT+ Heart Rate sensor (Ch 1)...</div>
             </div>
+            <span id="sigChipHrm" class="sig-chip hidden"></span>
             <button id="btnHrmToggle" class="soft-action-btn">Disable</button>
           </div>
 
@@ -521,6 +523,24 @@
 
     <!-- ABA 2: LOGS COMPLETOS EM TEMPO REAL -->
     <section id="viewLogs" class="logs-view hidden">
+      <div id="signalCard" class="neu-card signal-card">
+        <div class="logs-toolbar">
+          <div class="card-title-group">
+            <span class="eyebrow" data-i18n="eyebrowSignal">ANT+ · last 30 s</span>
+            <h2 data-i18n="titleSignal">Signal health</h2>
+          </div>
+          <div class="logs-controls">
+            <span id="sigSummary" class="soft-chip"></span>
+            <button type="button" id="btnSignalReset" class="soft-action-btn" data-i18n="btnSignalReset">Reset</button>
+          </div>
+        </div>
+        <div class="signal-grid">
+          <div class="metric-tile"><span class="metric-label" data-i18n="sigTrainer">Trainer (FE-C)</span><dl id="sigFec" class="sig-list"></dl></div>
+          <div class="metric-tile"><span class="metric-label" data-i18n="sigHrm">Heart rate (HRM)</span><dl id="sigHrm" class="sig-list"></dl></div>
+          <div class="metric-tile"><span class="metric-label" data-i18n="sigCommands">Commands to the trainer</span><dl id="sigTx" class="sig-list"></dl></div>
+          <div class="metric-tile"><span class="metric-label" data-i18n="sigFilters">Power filters (session)</span><dl id="sigFilters" class="sig-list"></dl></div>
+        </div>
+      </div>
       <div class="neu-card logs-card">
         <div class="logs-toolbar">
           <div class="card-title-group">
