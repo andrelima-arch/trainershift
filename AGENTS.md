@@ -12,9 +12,14 @@ Este arquivo define os padrões obrigatórios do repositório. Todo agente de IA
 2. **Sempre usar Pull Request e ir até o fim (nunca deixar PR aberto):**
    - Toda alteração deve ser feita em uma branch dedicada (nunca commit direto em `main`).
    - Validar tudo localmente antes do push (ver seção 3).
-   - Abrir o PR contra `main`, acompanhar todos os checks de CI até ficarem verdes e **realizar o merge** assim que os checks passarem (salvo se o usuário pedir explicitamente para pausar em revisão ou houver bloqueio real).
-   - Após o merge, **sempre atualizar a `main` local** (`git pull --ff-only origin main` no checkout principal) para evitar arquivos ou binários locais desatualizados.
-   - Logo em seguida, **sempre gerar o arquivo local** rodando `.\scripts\build-release.ps1` no checkout principal atualizado, para que `dist\zwift-ant.exe` (e `dist\portable\`) reflitam exatamente a `main` mergeada. Vale para todo merge, não só para releases.
+   - **O gate de merge é local, não o GitHub Actions.** Com a branch commitada, rodar:
+     ```powershell
+     .\scripts\ship.ps1            # ou -Title "..." -Body "..."; -NoMerge para só abrir o PR
+     ```
+     O script confere a base com `origin/main`, roda `scripts/check.ps1` (as mesmas verificações do CI), faz push, abre o PR contra `main` se não existir, marca o commit com o status `local-checks`, **faz o merge** (só se o head do PR for o commit validado) e atualiza a `main` local. Não esperar o CI do GitHub para mergear (salvo se o usuário pedir explicitamente para pausar em revisão ou houver bloqueio real).
+   - O `ci.yml` roda apenas após o merge em `main` (rede de segurança) ou via `workflow_dispatch`. Se ele falhar na `main`, corrigir imediatamente em um novo PR.
+   - Após o merge, **sempre atualizar a `main` local** (`git pull --ff-only origin main` no checkout principal; o `ship.ps1` já faz isso) para evitar arquivos ou binários locais desatualizados.
+   - Logo em seguida, **sempre gerar o arquivo local** rodando `.\scripts\build-release.ps1` no checkout principal atualizado (o `ship.ps1` já faz isso, exceto com `-NoBuild`), para que `dist\zwift-ant.exe` (e `dist\portable\`) reflitam exatamente a `main` mergeada. Vale para todo merge, não só para releases.
      - O script preserva os dados do usuário em `dist\` e `dist\portable\` (`zwift-ant.json` e `logs\`); nunca apagar essas pastas manualmente.
      - Se o `zwift-ant.exe` de `dist\` estiver aberto, o build falha ao limpar a pasta: avisar o usuário para fechar o app (nunca encerrar o processo dele sem pedir) e rodar o build de novo.
      - Informar no fim da tarefa o caminho e o horário do `dist\zwift-ant.exe` gerado.
@@ -46,29 +51,29 @@ Os scripts em `scripts/` são a **única fonte de verdade** tanto para builds lo
 
 - **Sequência completa de Deploy (GitHub Pages + GitHub Release + artefato local):**
   1. Rodar `.\scripts\prepare-release.ps1 -Version X.Y.Z` na branch do PR.
-  2. Validar tudo localmente (`cargo test`, `cargo clippy --all-targets -- -D warnings`, `node scripts/build-pages.mjs`, `node --check`).
-  3. Commitar, abrir PR, aguardar CI verde e **fazer merge na `main`**.
+  2. Commitar e rodar `.\scripts\ship.ps1` (valida localmente, abre o PR e **faz merge na `main`**).
      - O merge em `main` dispara automaticamente o deploy do **GitHub Pages** (`.github/workflows/pages.yml`).
-  4. Atualizar a `main` local (`git pull --ff-only origin main`).
-  5. Criar e enviar a tag anotada `vX.Y.Z` apontando para o commit já mergeado em `main`:
+  3. Atualizar a `main` local (`git pull --ff-only origin main`).
+  4. Criar e enviar a tag anotada `vX.Y.Z` apontando para o commit já mergeado em `main`:
      ```powershell
      git tag -a vX.Y.Z -m "ZwiftANT vX.Y.Z"
      git push origin vX.Y.Z
      ```
      - A tag `v*` dispara automaticamente o **GitHub Release** (`.github/workflows/release.yml`), que usa `.\scripts\build-release.ps1 -Version "${{ github.ref_name }}" -CheckTagMatch`.
-  6. Recompilar o release local no checkout atualizado de `main` (`.\scripts\build-release.ps1`) para que `dist\` local reflita exatamente a versão publicada.
+  5. Recompilar o release local no checkout atualizado de `main` (`.\scripts\build-release.ps1`) para que `dist\` local reflita exatamente a versão publicada.
 
 ---
 
 ## 3. Verificações obrigatórias antes de abrir/atualizar PR
 
-Sempre executar e garantir 0 erros e 0 avisos:
+Sempre executar e garantir 0 erros e 0 avisos. Tudo abaixo roda de uma vez com `.\scripts\check.ps1` (`-SkipRust` / `-SkipWeb` para pular um bloco):
 
 ```powershell
 cargo test
 cargo clippy --all-targets -- -D warnings
 node --check web/app.js
 node scripts/build-pages.mjs
+node --test scripts/test-hud.mjs scripts/test-routes.mjs
 node --check _site/site.js
 node --check _site/demo/app.js
 node --check _site/demo/demo-sim.js
