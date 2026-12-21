@@ -42,6 +42,9 @@
     active: ["Subida atual", "Current climb"],
     lap: ["Volta", "Lap"],
     leadin: ["Lead-in até a largada", "Lead-in to the start"],
+    approach: ["A caminho da rota", "Heading to the route"],
+    joining: ["Entrando junto de outro ciclista", "Joining another rider"],
+    off: ["Rota desligada · fora do percurso", "Route off · off course"],
     stopped: ["Sem checkpoint recente", "No recent checkpoint"],
     source: ["Fonte de posição", "Position source"],
     settings: ["Opções", "Options"],
@@ -156,24 +159,36 @@
     const lastEvent = seen.at(-1);
     if (!lastEvent || lastEvent.kind === "end") return null;
     const r = seen.findLastIndex((e) => e.kind === "route");
-    const route = r >= 0 ? seen[r] : null;
-    const checkpoints = seen.slice(r + 1).filter((e) => e.kind === "checkpoint" && (!route || e.name === route.name));
+    let route = r >= 0 ? seen[r] : null;
+    const after = seen.slice(r + 1);
+    // Checkpoints of another route with no route change logged: follow them.
+    const latest = after.findLast((e) => e.kind === "checkpoint");
+    if (latest && route && latest.name !== route.name) route = null;
+    const name = route?.name ?? latest?.name;
+    const checkpoints = after.filter((e) => e.kind === "checkpoint" && e.name === name);
     const p = checkpoints.at(-1);
     const stats = route?.length ? { length: route.length, lead: route.lead, ascent: route.ascent } : null;
-    const base = { name: route?.name ?? p?.name, hash: route?.hash ?? null, stats };
+    const base = { name, hash: route?.hash ?? null, stats };
+    // A drop-in logs its LateJoin just before the route change it causes.
+    const join = seen.findLast((e) => e.kind === "join");
+    const joining = join && route && join.time >= route.time - 5 && (!p || p.time < join.time);
+    const off = after.findLast((e) => e.kind === "off");
+    const waiting = (phase, since) => ({
+      ...base,
+      phase,
+      lap: joining ? join.lap : 1,
+      index: 0,
+      total: 0,
+      progress: 0,
+      rate: 0,
+      stale: false,
+      since: time - since,
+    });
+    if (off && (!p || p.time < off.time)) return name ? waiting("off", off.time) : null;
+    if (joining) return waiting("joining", join.time);
     if (!p) {
       if (!route) return null;
-      return {
-        ...base,
-        phase: "leadin",
-        lap: 1,
-        index: 0,
-        total: 0,
-        progress: 0,
-        rate: 0,
-        stale: false,
-        since: time - route.time,
-      };
+      return waiting(route.start === false ? "approach" : "leadin", route.time);
     }
     const age = time - p.time,
       stale = age > 90;
@@ -609,9 +624,9 @@
       }
     };
     if (!fix) return resize();
-    if (fix.phase === "leadin") {
-      const lead = fix.leadLeft ?? fix.stats?.lead;
-      $("footer").textContent = tr("leadin") + (lead ? " · " + km(lead) : "");
+    if (fix.phase !== "route") {
+      const lead = fix.phase === "leadin" ? (fix.leadLeft ?? fix.stats?.lead) : null;
+      $("footer").textContent = tr(fix.phase) + (lead ? " · " + km(lead) : "");
       return resize();
     }
     if (fix.stale) $("footer").textContent = tr("stopped");
