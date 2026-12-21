@@ -353,27 +353,10 @@ fn open_hud(
     let scale = monitor.scale_factor();
     let size = monitor.size().to_logical::<f64>(scale);
     let pos = monitor.position().to_logical::<f64>(scale);
-    let builder = WindowBuilder::new()
-        .with_title("")
-        .with_decorations(false)
-        .with_transparent(true)
-        .with_always_on_top(true)
-        .with_focused(false)
-        .with_focusable(false)
-        .with_resizable(false)
-        .with_visible(false)
-        .with_inner_size(LogicalSize::new(100., 60.))
-        .with_position(tao::dpi::LogicalPosition::new(
-            pos.x + size.width / 2.,
-            pos.y + size.height - 300.,
-        ));
-    #[cfg(target_os = "windows")]
-    let builder = {
-        use tao::platform::windows::WindowBuilderExtWindows;
-        builder
-            .with_skip_taskbar(true)
-            .with_undecorated_shadow(false)
-    };
+    let builder = hud_window_builder(tao::dpi::LogicalPosition::new(
+        pos.x + size.width / 2.,
+        pos.y + size.height - 300.,
+    ));
     let window = builder.build(target)?;
     #[cfg(windows)]
     remove_hud_frame(&window);
@@ -396,6 +379,32 @@ fn open_hud(
         .with_focused(false)
         .build(&window)?;
     Ok((view, window))
+}
+
+// The overlay keeps no GDI redirection bitmap. With one, Windows leaves a stale
+// copy of the old backdrop behind the transparent WebView2 after a drag, which
+// shows up as opaque white corners and a ghost frame around the panel.
+fn hud_window_builder(position: tao::dpi::LogicalPosition<f64>) -> WindowBuilder {
+    let builder = WindowBuilder::new()
+        .with_title("")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_always_on_top(true)
+        .with_focused(false)
+        .with_focusable(false)
+        .with_resizable(false)
+        .with_visible(false)
+        .with_inner_size(LogicalSize::new(100., 60.))
+        .with_position(position);
+    #[cfg(target_os = "windows")]
+    let builder = {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        builder
+            .with_skip_taskbar(true)
+            .with_undecorated_shadow(false)
+            .with_no_redirection_bitmap(true)
+    };
+    builder
 }
 
 fn fit_hud(
@@ -540,6 +549,32 @@ fn remove_hud_frame(window: &Window) {
             SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
         );
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn hud_window_has_no_caption_or_redirection_surface_to_resurface_on_drag() {
+    use tao::platform::windows::{EventLoopBuilderExtWindows, WindowExtWindows};
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let event_loop = EventLoopBuilder::<()>::with_user_event()
+        .with_any_thread(true)
+        .build();
+    let window = hud_window_builder(tao::dpi::LogicalPosition::new(-4000., -4000.))
+        .build(&event_loop)
+        .unwrap();
+    remove_hud_frame(&window);
+    let hwnd = window.hwnd() as *mut _;
+    let (style, ex) = unsafe {
+        (
+            GetWindowLongW(hwnd, GWL_STYLE) as u32,
+            GetWindowLongW(hwnd, GWL_EXSTYLE) as u32,
+        )
+    };
+    assert_ne!(ex & WS_EX_NOREDIRECTIONBITMAP, 0);
+    assert_ne!(ex & WS_EX_NOACTIVATE, 0);
+    assert_eq!(ex & (WS_EX_APPWINDOW | WS_EX_WINDOWEDGE), 0);
+    assert_ne!(style & WS_POPUP, 0);
+    assert_eq!(style & (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU), 0);
 }
 
 #[test]
