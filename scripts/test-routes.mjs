@@ -3,52 +3,136 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { test } from "node:test";
 import logic from "../web/routes.js";
-const { decode, analyze, timeline, locate } = logic;
+const { decode, analyze, timeline, locate, speed, createTracker, climbTime } = logic;
 const catalog = JSON.parse(readFileSync(new URL("../web/routes.json", import.meta.url)));
 const source = readFileSync(new URL("../web/routes.js", import.meta.url), "utf8");
 
-test("replay crosses midnight without looking ahead, extrapolating past a marker or reusing stale speed", () => {
-  const p = (time, index, name = "A") => ({ time, index, total: 10, name });
-  const points = timeline([p(86395, 1), p(5, 2), p(40, 5), p(50, 6, "B"), p(60, 1, "B")]);
-  assert.equal(locate(points, 86390), null);
-  assert.equal(locate(points, 86410).progress, 0.25);
-  assert.ok(locate(points, 86430).progress < 0.3);
-  assert.equal(locate(points, 86430).rate, 0);
-  for (const time of [86440, 86450, 86460]) assert.equal(locate(points, time).rate, 0);
-  assert.equal(locate(points, 86551), null);
+const route = (time, name = "A", extra = {}) => ({ kind: "route", time, name, hash: 7, world: 1, ...extra });
+const cp = (time, index, name = "A", lap = 1, total = 11) => ({ kind: "checkpoint", time, index, total, name, lap });
+
+test("checkpoint 1 is the start line, the last one the finish, and laps restart the count", () => {
+  const events = timeline([route(0), cp(100, 1), cp(110, 2), cp(200, 11), cp(200, 1, "A", 2), cp(210, 2, "A", 2)]);
+  assert.equal(locate(events, 100).progress, 0);
+  assert.equal(locate(events, 110).progress, 0.1);
+  // Halfway to the next checkpoint at the previous pace, never past it.
+  assert.equal(locate(events, 115).progress, 0.15);
+  assert.ok(locate(events, 140).progress < 0.2);
+  const finish = locate(events, 200);
+  assert.equal(finish.lap, 2);
+  assert.equal(finish.progress, 0);
+  assert.equal(locate(events, 210).lap, 2);
+  assert.equal(locate(events, 210).progress, 0.1);
+});
+
+test("a route is recognised when chosen, before any checkpoint, and cleared when the ride ends", () => {
+  const stats = { length: 12350.89, lead: 18, ascent: 67.4 };
+  const events = [route(50, "Sprinter's Playground", stats), cp(60, 1, "Sprinter's Playground")];
+  const lead = locate(events, 55);
+  assert.equal(lead.phase, "leadin");
+  assert.equal(lead.name, "Sprinter's Playground");
+  assert.deepEqual(lead.stats, stats);
+  assert.equal(lead.since, 5);
+  assert.equal(locate(events, 61).phase, "route");
+  assert.equal(locate([...events, { kind: "end", time: 70 }], 80), null);
   assert.equal(locate([], 0), null);
-  assert.equal(locate([p(0, 1), p(0, 2)], 10).progress, 0.2);
+  // A checkpoint from another route before the route-set is ignored.
+  assert.equal(locate([cp(1, 5, "Old"), route(2, "New")], 3).phase, "leadin");
 });
 
-test("climbs reject bumps and descents and retain the crest at the end", () => {
-  const route = (z) =>
-    analyze(
-      z.map((z) => ({ z })),
-      (z.length - 1) * 25,
-    );
-  assert.deepEqual(route([0, 1, 2, 3, 2, 0]).climbs, []);
-  assert.deepEqual(route([100, 90, 80, 70, 60]).climbs, []);
-  const { climbs, points } = route(Array.from({ length: 21 }, (_, i) => i * 2));
-  assert.equal(climbs.length, 1);
-  assert.equal(climbs[0].avg, 8);
-  assert.equal(climbs[0].length, 500);
-  assert.equal(points.at(-1).gain, 40);
+test("a known route survives a stop; unknown stale checkpoints expire; midnight is crossed", () => {
+  const known = [route(0), cp(10, 3), cp(20, 4)];
+  const stopped = locate(known, 500);
+  assert.equal(stopped.stale, true);
+  assert.equal(stopped.rate, 0);
+  assert.equal(stopped.progress, 0.3);
+  assert.equal(locate([cp(10, 3), cp(20, 4)], 500), null);
+  const night = timeline([route(86390), cp(86395, 1), cp(5, 2)]);
+  assert.equal(night[2].time, 86405);
+  assert.equal(locate(night, 86405).progress, 0.1);
 });
 
-test("every offline route decodes with finite grades and bounded climb indexes", () => {
-  assert.ok(Object.keys(catalog).length >= 360);
-  for (const data of Object.values(catalog)) {
-    const { points, climbs, length } = decode(data);
+test("named KOMs come from the catalog and suppress overlapping automatic climbs", () => {
+  const z = Array.from({ length: 41 }, (_, i) => (i <= 20 ? i * 2 : 40));
+  const pts = () => z.map((z) => ({ z }));
+  const auto = analyze(pts(), 1000).climbs;
+  assert.equal(auto.length, 1);
+  assert.equal(auto[0].name, undefined);
+  const named = analyze(pts(), 1000, [
+    [100, 450, "c", "Test KOM"],
+    [600, 700, "s", "Sprint"],
+    [800, 900, "c", "Flat KOM"],
+  ]).climbs;
+  assert.equal(named.length, 1);
+  assert.equal(named[0].name, "Test KOM");
+  assert.ok(Math.abs(named[0].avg - 8) < 1e-9);
+  assert.deepEqual(analyze([0, 1, 2, 3, 2, 0].map((z) => ({ z })), 125).climbs, []);
+  assert.deepEqual(analyze([100, 90, 80, 70, 60].map((z) => ({ z })), 100).climbs, []);
+});
+
+test("every offline route decodes with its Zwift routeHash and bounded named climbs", () => {
+  const entries = Object.entries(catalog);
+  assert.ok(entries.length >= 360);
+  assert.equal(new Set(entries.map(([, e]) => e[2])).size, entries.length);
+  for (const [, data] of entries) {
+    const { points, climbs, length, id } = decode(data);
+    assert.ok(Number.isInteger(id) && id > 0);
     assert.ok(Math.abs(points.at(-1).distance - length) < 0.01);
     assert.ok(points.every((p) => Number.isFinite(p.grade)));
-    assert.ok(climbs.every((c) => c.start < c.end && c.end < points.length));
+    assert.ok(climbs.every((c) => c.start < c.end && c.end < points.length && c.avg > 0));
   }
+  assert.equal(catalog["Sprinter's Playground"][2], 3356878261);
+  const alpe = decode(catalog["Road to Sky"]).climbs.find((c) => c.name === "Alpe du Zwift");
+  assert.ok(alpe.avg > 7 && alpe.length > 11000);
+});
+
+test("the speed model rises with power, falls with grade and coasts downhill", () => {
+  assert.ok(speed(300, 80, 0) > speed(200, 80, 0));
+  assert.ok(speed(250, 80, 0) > speed(250, 80, 6));
+  assert.equal(speed(0, 80, 5), 0);
+  assert.ok(speed(0, 80, -6) > 10);
+  const flat = speed(250, 80, 0) * 3.6;
+  assert.ok(flat > 33 && flat < 43, String(flat));
+});
+
+test("the live tracker calibrates on real checkpoint spacing and never passes the next one", () => {
+  const r = { length: 1000, step: 25, points: Array.from({ length: 41 }, () => ({ grade: 0 })) };
+  const track = createTracker();
+  const ride = { power: 250, mass: 83 };
+  const fix = (index, lap = 1) => ({ name: "A", hash: 7, phase: "route", lap, index, total: 11, progress: (index - 1) / 10, stale: false });
+  let out = track(fix(1), ride, r, 0);
+  for (let t = 0.5; t <= 30; t += 0.5) out = track(fix(1), ride, r, t);
+  // 30 s at ~10 m/s would be ~300 m, but checkpoint 2 sits at 100 m.
+  assert.ok(Math.abs(out.progress - 0.098) < 1e-9);
+  assert.equal(out.modelled, true);
+  // Checkpoint 2 arrived late: the model was ~3x too fast, so k drops.
+  out = track(fix(2), ride, r, 30.5);
+  assert.ok(out.k < 1 && out.k >= 0.5, String(out.k));
+  // A stale fix is passed through untouched.
+  const stale = { ...fix(2), stale: true };
+  assert.equal(track(stale, ride, r, 31).progress, stale.progress);
+  // Without power data the checkpoint estimate is kept.
+  assert.equal(track(fix(3), null, r, 32).progress, 0.2);
+  const lead = createTracker();
+  const leadFix = { name: "B", phase: "leadin", lap: 1, index: 0, total: 0, progress: 0, stats: { length: 5000, lead: 200 } };
+  lead(leadFix, ride, null, 0);
+  const later = lead(leadFix, ride, null, 2);
+  assert.ok(later.leadLeft < 200 && later.leadLeft > 150, String(later.leadLeft));
+});
+
+test("time to the summit follows the climb profile at the rider's power", () => {
+  const r = { step: 25, points: Array.from({ length: 41 }, (_, i) => ({ grade: i < 20 ? 0 : 8 })) };
+  const f = { power: 250, mass: 83, k: 1 };
+  const flat = climbTime(r, 0, 20, f),
+    steep = climbTime(r, 20, 40, f);
+  assert.ok(steep > 2 * flat);
+  assert.equal(climbTime(r, 0, 20, { power: 0, mass: 83 }), null);
+  assert.equal(climbTime(r, 20, 40, { power: 30, mass: 83 }), null);
 });
 
 async function mount(id, settings = {}) {
   let channel, expire;
   const ipc = [];
-  const ctx = new Proxy({}, { get: () => () => {} });
+  const ctx = new Proxy({}, { get: () => () => ({ width: 10 }) });
   function node() {
     return {
       style: { setProperty() {} },
@@ -86,25 +170,51 @@ async function mount(id, settings = {}) {
     },
   });
   await new Promise((resolve) => setImmediate(resolve));
-  return { dom, ipc, expire: () => expire(), send: (fix) => channel.onmessage({ data: { fix, slot: 2 } }) };
+  return { dom, ipc, expire: () => expire(), send: (fix, slot = 0) => channel.onmessage({ data: { fix, slot } }) };
 }
 
-test("independent panels consume replay, clear unknown routes and expire without touching controls", async () => {
-  const name = "Watts of the Wild";
+const fixFor = (name, progress, extra = {}) => ({
+  name,
+  hash: catalog[name]?.[2] ?? null,
+  phase: "route",
+  lap: 1,
+  index: 2,
+  total: 10,
+  progress,
+  rate: 0.001,
+  stale: false,
+  ...extra,
+});
+
+test("panels show named climbs, Zwift totals for uncatalogued routes and the lead-in", async () => {
+  const name = "Road to Sky";
   const { climbs, points } = decode(catalog[name]);
-  const progress = (climbs[0].start + 2) / (points.length - 1);
+  const alpe = climbs.find((c) => c.name === "Alpe du Zwift");
+  const progress = (alpe.start + 4) / (points.length - 1);
   for (const id of [1, 2, 3]) {
     const { dom, ipc, send, expire } = await mount(id, { locked: true, climb: { avg: false, graph: false } });
-    send({ name, progress, rate: 0.001 });
-    assert.equal(dom.h1.textContent, name);
+    // Found by routeHash even if the logged name differed.
+    send(fixFor(name, progress, { name: "Road to Sky (event)" }));
+    assert.equal(dom.h1.textContent, "Road to Sky (event)");
     assert.equal(dom.canvas.hidden, id === 3);
     assert.equal(dom.article.children.length, id === 3 ? 7 : 2);
+    if (id === 3) assert.equal(dom.footer.textContent, "Alpe du Zwift");
     assert.ok(ipc.length && ipc.every((x) => x.action === "fit" && x.locked));
-    send({ name: "<unavailable>", progress: 0.5 });
-    assert.equal(dom.article.children.length, 0);
+
+    send(fixFor("Hilltop Hustle", 0.5, { stats: { length: 13633.9, lead: 2205.2, ascent: 120 } }));
     assert.equal(dom.canvas.hidden, true);
     assert.equal(dom.footer.textContent, "Rota sem perfil local");
+    assert.equal(dom.article.children.length, id === 1 ? 2 : id === 2 ? 1 : 0);
+
+    send({ ...fixFor("Hilltop Hustle", 0), phase: "leadin", leadLeft: 1500, stats: { length: 13633.9, lead: 2205.2 } });
+    assert.equal(dom.footer.textContent, "Lead-in até a largada · 1,50 km");
+    assert.equal(dom.article.children.length, 0);
+
+    send(fixFor(name, progress, { stale: true, lap: 3 }));
+    assert.equal(dom.footer.textContent, "Sem checkpoint recente");
+    assert.match(dom.small.textContent, /Volta 3/);
+
     expire();
-    assert.equal(dom.h1.textContent, "Sem checkpoints recentes");
+    assert.equal(dom.h1.textContent, "Aguardando rota no Zwift");
   }
 });
