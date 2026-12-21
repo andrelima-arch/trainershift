@@ -11,7 +11,7 @@ use crate::ant_fec::{AntEvent, TrainerResistanceCommand, spawn_ant_worker};
 use crate::ble_shifter::{BleShifterCommand, BleShifterEvent, spawn_ble_shifter_task};
 use crate::cadence_filter::{CadencePhysicsFilter, CadenceSampleInput};
 use crate::config::{
-    AppConfig, ControlMode, MyWhooshShiftMode, PlatformMode, sanitize_advertised_name,
+    AppConfig, ControlMode, GlobalShiftConfig, MyWhooshShiftMode, PlatformMode, sanitize_advertised_name,
     sanitize_obc_name,
 };
 use crate::dircon::{DirConEvent, TelemetryFrame};
@@ -1688,6 +1688,17 @@ impl Bridge {
         } else {
             "Frequência Cardíaca ANT+ (HRM) desativada"
         });
+        let snap = s.snapshot();
+        let _ = self.ui_tx.send(snap.clone());
+        snap
+    }
+
+    pub async fn set_global_shift(&self, mut cfg: GlobalShiftConfig) -> UiStateSnapshot {
+        cfg.sanitize();
+        crate::global_shift::configure(cfg.clone());
+        let mut s = self.state.write().await;
+        s.config.global_shift = cfg;
+        s.config.save();
         let snap = s.snapshot();
         let _ = self.ui_tx.send(snap.clone());
         snap

@@ -1,7 +1,7 @@
 //! Servidor HTTP + WebSocket (Axum) que serve a interface moderna embutida no executável.
 
 use crate::bridge::{Bridge, MyWhooshSettingsUpdate, SettingsUpdate};
-use crate::config::{ControlMode, MyWhooshShiftMode, PlatformMode};
+use crate::config::{ControlMode, GlobalShiftConfig, MyWhooshShiftMode, PlatformMode};
 use crate::tui::TuiLogBuffer;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Request, State};
@@ -70,6 +70,11 @@ pub fn router(state: WebState) -> Router {
         .route("/api/hrm", post(api_hrm))
         .route("/api/shift", post(api_shift))
         .route("/api/gear", post(api_set_gear))
+        .route("/api/global-shift", post(api_global_shift))
+        .route(
+            "/api/global-shift/status",
+            get(|| async { Json(crate::global_shift::status()) }),
+        )
         .route("/api/ant/rescan", post(api_ant_rescan))
         .route("/api/recording/toggle", post(api_recording_toggle))
         .route("/api/ble/connect", post(api_ble_connect))
@@ -354,6 +359,13 @@ async fn api_shift(
     Json(req): Json<ShiftReq>,
 ) -> impl IntoResponse {
     Json(state.bridge.shift_manual(req.delta).await)
+}
+
+async fn api_global_shift(
+    State(state): State<WebState>,
+    Json(req): Json<GlobalShiftConfig>,
+) -> impl IntoResponse {
+    Json(state.bridge.set_global_shift(req).await)
 }
 
 #[derive(Deserialize)]

@@ -15,6 +15,7 @@ pub mod desktop;
 pub mod dircon;
 pub mod engines;
 pub mod ftms;
+pub mod global_shift;
 #[cfg(target_os = "windows")]
 pub mod libusb0_win;
 pub mod openbikecontrol;

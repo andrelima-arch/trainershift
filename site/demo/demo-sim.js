@@ -147,6 +147,15 @@
       advertised_name: initialStartupName,
       preferred_ant_device_id: 0,
       preferred_hrm_device_id: 0,
+      global_shift: {
+        keyboard: true,
+        up_key: 0xdd,
+        down_key: 0xdb,
+        game_only: true,
+        gamepad: true,
+        pad_up: "rb",
+        pad_down: "lb",
+      },
     },
     devices: {
       ant_stick_detected: true,
@@ -385,6 +394,10 @@
         tel.gear_source = "Demo";
         recompute(false);
         pushLog("INFO", `Virtual gear -> ${next}/24 (ratio ${tel.zwift_gear_ratio.toFixed(2)})`);
+        break;
+      }
+      case "/api/global-shift": {
+        cfg.global_shift = { ...cfg.global_shift, ...body };
         break;
       }
       case "/api/gear": {

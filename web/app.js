@@ -46,6 +46,19 @@ const I18N = {
     hudGear: "Marcha", hudGrade: "Inclinação",
     hudLayoutLabel: "Formato",
     hudLock: "Travar posição e passar os cliques para o jogo",
+    secGlobalShift: "Marcha com o jogo em primeiro plano",
+    hintGlobalShift:
+      "Troque marcha pelo teclado, controle remoto ou gamepad com o Zwift em foco. As teclas de marcha só deixam de chegar ao jogo quando trocam a marcha.",
+    gsKeyboard: "Teclado e controles remotos",
+    gsGamepad: "Gamepad (Xbox / XInput)",
+    gsGameOnly: "Só com Zwift ou MyWhoosh em primeiro plano",
+    gsUpKey: "Tecla para subir marcha",
+    gsDownKey: "Tecla para descer marcha",
+    gsPadUp: "Gamepad: subir marcha",
+    gsPadDown: "Gamepad: descer marcha",
+    gsPress: "Pressione uma tecla… (Esc cancela)",
+    gsStatus: (kb, pad) =>
+      `Teclado: ${kb ? "ativo" : "indisponível"} · Gamepad: ${pad ? `conectado (${pad})` : "não encontrado"}`,
     recordBtnTitle: "Gravar log de treino em JSONL (Tecla L)",
     recordWorkout: "Gravar Treino",
     langBtnTitle: "Alternar idioma (PT / EN)",
@@ -221,6 +234,19 @@ const I18N = {
     hudGear: "Gear", hudGrade: "Grade",
     hudLayoutLabel: "Layout",
     hudLock: "Lock position and pass clicks through to the game",
+    secGlobalShift: "Shift with the game in front",
+    hintGlobalShift:
+      "Shift gears from the keyboard, a remote or a gamepad while Zwift has the focus. The shift keys are kept from the game only when they change gear.",
+    gsKeyboard: "Keyboard and remotes",
+    gsGamepad: "Gamepad (Xbox / XInput)",
+    gsGameOnly: "Only with Zwift or MyWhoosh in front",
+    gsUpKey: "Shift up key",
+    gsDownKey: "Shift down key",
+    gsPadUp: "Gamepad: shift up",
+    gsPadDown: "Gamepad: shift down",
+    gsPress: "Press a key… (Esc cancels)",
+    gsStatus: (kb, pad) =>
+      `Keyboard: ${kb ? "active" : "unavailable"} · Gamepad: ${pad ? `connected (${pad})` : "not found"}`,
     recordBtnTitle: "Record workout log to JSONL (Key L)",
     recordWorkout: "Record Ride",
     langBtnTitle: "Switch language (EN / PT)",
@@ -1375,6 +1401,11 @@ function openSettingsModal() {
     el("settingsRestartBanner").classList.toggle("hidden", !latestState.restart_required);
   }
   el("btnSettingsSave").textContent = t("btnSave");
+  gsCapture = null;
+  syncGlobalShift();
+  refreshGlobalShiftStatus();
+  clearInterval(gsStatusTimer);
+  gsStatusTimer = setInterval(refreshGlobalShiftStatus, 2000);
   settingsOpen = true;
   el("settingsModal").classList.remove("hidden");
   el("setMaxGrade").focus();
@@ -1386,6 +1417,9 @@ function closeSettingsModal(restoreFocus = false) {
     settingsSaveTimer = null;
   }
   settingsOpen = false;
+  gsCapture = null;
+  clearInterval(gsStatusTimer);
+  gsStatusTimer = null;
   el("settingsModal").classList.add("hidden");
   el("btnSettingsSave").textContent = t("btnSave");
   if (restoreFocus) {
@@ -1653,6 +1687,112 @@ el("btnCopyLogs").addEventListener("click", async () => {
   } catch (_) {}
 });
 
+// Troca de marcha global (teclado/gamepad com o jogo em primeiro plano)
+const GS_DEFAULT = {
+  keyboard: true,
+  up_key: 0xdd,
+  down_key: 0xdb,
+  game_only: true,
+  gamepad: true,
+  pad_up: "rb",
+  pad_down: "lb",
+};
+let gsCapture = null;
+let gsStatusTimer = null;
+
+function vkName(vk) {
+  const named = {
+    0x08: "Backspace", 0x09: "Tab", 0x0d: "Enter", 0x20: "Space", 0x21: "Page Up", 0x22: "Page Down",
+    0x23: "End", 0x24: "Home", 0x25: "←", 0x26: "↑", 0x27: "→", 0x28: "↓", 0x2d: "Insert", 0x2e: "Delete",
+    0x6a: "Num *", 0x6b: "Num +", 0x6d: "Num -", 0x6e: "Num .", 0x6f: "Num /",
+    0xad: "Mute", 0xae: "Volume -", 0xaf: "Volume +", 0xb0: "Next track", 0xb1: "Previous track",
+    0xb2: "Stop", 0xb3: "Play/Pause", 0xba: ";", 0xbb: "=", 0xbc: ",", 0xbd: "-", 0xbe: ".", 0xbf: "/",
+    0xc0: "`", 0xdb: "[", 0xdc: "\\", 0xdd: "]", 0xde: "'",
+  };
+  if (named[vk]) return named[vk];
+  if ((vk >= 0x30 && vk <= 0x39) || (vk >= 0x41 && vk <= 0x5a)) return String.fromCharCode(vk);
+  if (vk >= 0x60 && vk <= 0x69) return `Num ${vk - 0x60}`;
+  if (vk >= 0x70 && vk <= 0x87) return `F${vk - 0x6f}`;
+  return `VK 0x${vk.toString(16).toUpperCase().padStart(2, "0")}`;
+}
+
+function globalShiftConfig() {
+  return { ...GS_DEFAULT, ...(latestState?.config?.global_shift || {}) };
+}
+
+function syncGlobalShift() {
+  const g = globalShiftConfig();
+  el("gsKeyboard").checked = g.keyboard;
+  el("gsGamepad").checked = g.gamepad;
+  el("gsGameOnly").checked = g.game_only;
+  el("gsPadUp").value = g.pad_up;
+  el("gsPadDown").value = g.pad_down;
+  document.querySelectorAll(".gs-key").forEach((btn) => {
+    const capturing = gsCapture === btn.dataset.slot;
+    btn.classList.toggle("capturing", capturing);
+    btn.textContent = capturing ? t("gsPress") : vkName(g[btn.dataset.slot]);
+  });
+}
+
+async function saveGlobalShift(change) {
+  const next = { ...globalShiftConfig(), ...change };
+  // Mesma tecla/botão nos dois sentidos: troca os dois de lugar.
+  for (const [a, b] of [["up_key", "down_key"], ["pad_up", "pad_down"]]) {
+    if (next[a] === next[b]) {
+      const old = globalShiftConfig();
+      if (a in change) next[b] = old[a];
+      else next[a] = old[b];
+    }
+  }
+  await post("/api/global-shift", next);
+  syncGlobalShift();
+}
+
+async function refreshGlobalShiftStatus() {
+  const status = el("gsStatus");
+  if (getDemoBackend()) {
+    status.textContent = "";
+    return;
+  }
+  try {
+    const res = await fetch("/api/global-shift/status");
+    if (!res.ok) return;
+    const s = await res.json();
+    status.textContent = t("gsStatus", s.keyboard_active, s.gamepad_slot);
+  } catch (_) {}
+}
+
+el("gsKeyboard").addEventListener("change", (e) => saveGlobalShift({ keyboard: e.target.checked }));
+el("gsGamepad").addEventListener("change", (e) => saveGlobalShift({ gamepad: e.target.checked }));
+el("gsGameOnly").addEventListener("change", (e) => saveGlobalShift({ game_only: e.target.checked }));
+document.querySelectorAll(".gs-pad").forEach((sel) => {
+  sel.addEventListener("change", () => saveGlobalShift({ [sel.dataset.slot]: sel.value }));
+});
+document.querySelectorAll(".gs-key").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    gsCapture = gsCapture === btn.dataset.slot ? null : btn.dataset.slot;
+    syncGlobalShift();
+  });
+});
+
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (!gsCapture) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const slot = gsCapture;
+    gsCapture = null;
+    const vk = Number(e.keyCode) || 0;
+    if (e.key === "Escape" || vk < 1 || vk > 254 || [0x10, 0x11, 0x12, 0x5b, 0x5c].includes(vk)) {
+      syncGlobalShift();
+      return;
+    }
+    saveGlobalShift({ [slot]: vk });
+  },
+  true,
+);
+
 // Atalhos de teclado globais
 window.addEventListener("keydown", (e) => {
   if (settingsOpen) {
@@ -1665,7 +1805,14 @@ window.addEventListener("keydown", (e) => {
 
   if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
 
-  if (e.key === ",") {
+  const gs = globalShiftConfig();
+  if (gs.keyboard && e.keyCode === gs.up_key) {
+    e.preventDefault();
+    post("/api/shift", { delta: 1 });
+  } else if (gs.keyboard && e.keyCode === gs.down_key) {
+    e.preventDefault();
+    post("/api/shift", { delta: -1 });
+  } else if (e.key === ",") {
     e.preventDefault();
     openSettingsModal();
   } else if (e.key === "ArrowRight" || e.key === "]") {

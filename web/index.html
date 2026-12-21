@@ -593,6 +593,39 @@
               <label><input type="checkbox">W/kg</label>
             </div>
           </div>
+          <div id="globalShift" class="settings-section">
+            <div class="settings-section-head">
+              <span class="micro-label" data-i18n="secGlobalShift">Shift with the game in front</span>
+              <span class="soft-chip chip-live" data-i18n="badgeLive">Live</span>
+            </div>
+            <p class="settings-hint" data-i18n="hintGlobalShift">
+              Shift gears from the keyboard, a remote or a gamepad while Zwift has the focus. The shift keys are kept from the game only when they change gear.
+            </p>
+            <div class="hud-options">
+              <label><input type="checkbox" id="gsKeyboard"><span data-i18n="gsKeyboard">Keyboard and remotes</span></label>
+              <label><input type="checkbox" id="gsGamepad"><span data-i18n="gsGamepad">Gamepad (Xbox / XInput)</span></label>
+              <label><input type="checkbox" id="gsGameOnly"><span data-i18n="gsGameOnly">Only with Zwift or MyWhoosh in front</span></label>
+            </div>
+            <div class="settings-grid-2">
+              <label class="settings-field">
+                <span class="sf-lbl" data-i18n="gsUpKey">Shift up key</span>
+                <button type="button" id="gsUpKey" class="soft-action-btn gs-key" data-slot="up_key"></button>
+              </label>
+              <label class="settings-field">
+                <span class="sf-lbl" data-i18n="gsDownKey">Shift down key</span>
+                <button type="button" id="gsDownKey" class="soft-action-btn gs-key" data-slot="down_key"></button>
+              </label>
+              <label class="settings-field">
+                <span class="sf-lbl" data-i18n="gsPadUp">Gamepad: shift up</span>
+                <select id="gsPadUp" class="gs-pad" data-slot="pad_up"><option value="lb">LB</option><option value="rb">RB</option><option value="lt">LT</option><option value="rt">RT</option><option value="dpad_up">D-pad ↑</option><option value="dpad_down">D-pad ↓</option><option value="dpad_left">D-pad ←</option><option value="dpad_right">D-pad →</option><option value="a">A</option><option value="b">B</option><option value="x">X</option><option value="y">Y</option></select>
+              </label>
+              <label class="settings-field">
+                <span class="sf-lbl" data-i18n="gsPadDown">Gamepad: shift down</span>
+                <select id="gsPadDown" class="gs-pad" data-slot="pad_down"><option value="lb">LB</option><option value="rb">RB</option><option value="lt">LT</option><option value="rt">RT</option><option value="dpad_up">D-pad ↑</option><option value="dpad_down">D-pad ↓</option><option value="dpad_left">D-pad ←</option><option value="dpad_right">D-pad →</option><option value="a">A</option><option value="b">B</option><option value="x">X</option><option value="y">Y</option></select>
+              </label>
+            </div>
+            <p id="gsStatus" class="settings-hint"></p>
+          </div>
           <!-- Section 1: Trainer Grade Limits (live) -->
           <div class="settings-section">
             <div class="settings-section-head">

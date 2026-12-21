@@ -4,7 +4,7 @@ use zwift_ant::bridge::Bridge;
 use zwift_ant::config::AppConfig;
 use zwift_ant::single_instance::{self, ALREADY_RUNNING_MESSAGE, InstanceLock};
 use zwift_ant::tui::TuiLogBuffer;
-use zwift_ant::{desktop, tui, web};
+use zwift_ant::{desktop, global_shift, tui, web};
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
@@ -44,10 +44,12 @@ fn main() -> anyhow::Result<()> {
         .build()?;
 
     let config = AppConfig::load();
+    let config_global_shift = config.global_shift.clone();
 
     let (bridge, ui_port) = rt.block_on(async {
         info!("Starting ZwiftANT...");
         let bridge = Bridge::start(config).await?;
+        global_shift::start(bridge.clone(), config_global_shift);
         let ui_port = web::start_web_server(bridge.clone(), log_buffer.clone()).await?;
         info!("Web UI / API active at http://127.0.0.1:{}", ui_port);
         anyhow::Ok((bridge, ui_port))

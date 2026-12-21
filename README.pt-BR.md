@@ -17,7 +17,7 @@ Use as **24 marchas virtuais nativas do Zwift** em qualquer **smart trainer ANT+
 - **Windows 10 / 11 (64 bits)** rodando o Zwift no mesmo PC
 - **Dongle ANT+ USB** (`USB Stick 2` ou `USB-m`, funciona com o driver oficial `libusb0` ou WinUSB/Zadig)
 - **Qualquer smart trainer ANT+ FE-C** (+ monitor cardíaco ANT+ opcional)
-- **Zwift Play / Zwift Click** (opcional — também dá para trocar marchas pelas setas do teclado ou na tela)
+- **Zwift Play / Zwift Click** (opcional — também dá para trocar marchas pelo teclado, controle remoto, gamepad ou na tela)
 
 > **Escopo:** Simulação + 24 Marchas Virtuais para rolos ANT+ FE-C. Modo ERG (watts fixos) e rolos somente Bluetooth não são suportados.
 
@@ -80,6 +80,7 @@ O ZwiftANT lê seu rolo ANT+ FE-C (e cinta ANT+ HRM opcional no Canal 1) via USB
   - `min_grade_pct` / `max_grade_pct` (aplicado em tempo real; padrão `-10%` a `+16%`)
   - `preferred_ant_device_id` / `preferred_hrm_device_id` (`0` = automático; aplica ao reiniciar)
   - `advertised_name` (padrão `"KICKR CORE 0001"`; aplica ao reiniciar)
+  - `global_shift` (aplicado em tempo real): troca de marcha com o Zwift ou MyWhoosh em primeiro plano. Por padrão `]` / `[`, ou qualquer tecla que você pressionar nas Configurações (passador de slides e controle de mídia também servem), e RB / LB num gamepad compatível com Xbox (XInput). As teclas de marcha só deixam de chegar ao jogo quando trocam a marcha; nos outros programas digitam normalmente. Os botões do gamepad continuam chegando ao jogo.
   - Veja [`zwift-ant.example.json`](zwift-ant.example.json) para referência completa.
 - **Modos de execução:**
   ```powershell

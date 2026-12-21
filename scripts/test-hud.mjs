@@ -82,3 +82,31 @@ test("compact layout preserves fully transparent background and selected fields"
   assert.equal(main.alpha, "0%");
   assert.deepEqual(main.children.map(c => !c.hidden), fields);
 });
+
+test("global shift settings match the Rust config and survive a missing field", () => {
+  const index = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+  const config = readFileSync(new URL("../src/config.rs", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../web/app.js", import.meta.url), "utf8");
+  const variants = config
+    .match(/pub enum PadButton \{([^}]*)\}/)[1]
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean)
+    .map((v) => v.replace(/[A-Z]/g, (c, i) => (i ? "_" : "") + c.toLowerCase()));
+  for (const id of ["gsPadUp", "gsPadDown"]) {
+    const select = index.match(new RegExp(`<select id="${id}"[^>]*>(.*?)</select>`))[1];
+    const values = [...select.matchAll(/value="([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(values, variants);
+  }
+  // Defaults on both sides: `]` up, `[` down, RB up, LB down, game only.
+  assert.match(config, /DEFAULT_SHIFT_UP_KEY: u16 = 0xDD/);
+  assert.match(config, /DEFAULT_SHIFT_DOWN_KEY: u16 = 0xDB/);
+  const defaults = app.match(/const GS_DEFAULT = (\{[\s\S]*?\});/)[1];
+  assert.deepEqual(JSON.parse(JSON.stringify(runInNewContext(`(${defaults})`))), {
+    keyboard: true, up_key: 0xdd, down_key: 0xdb, game_only: true,
+    gamepad: true, pad_up: "rb", pad_down: "lb",
+  });
+  for (const id of ["gsKeyboard", "gsGamepad", "gsGameOnly", "gsUpKey", "gsDownKey", "gsStatus"]) {
+    assert.match(index, new RegExp(`id="${id}"`));
+  }
+});

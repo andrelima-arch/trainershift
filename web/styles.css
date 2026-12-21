@@ -1684,7 +1684,11 @@ kbd {
 #hudSettings input { accent-color: var(--accent-solid); }
 #hudAlpha { flex: 1; min-width: 0; width: 100%; }
 
-#hudLayout {
+#globalShift input { accent-color: var(--accent-solid); }
+.gs-key { width: 100%; }
+.gs-key.capturing { outline: 2px solid var(--accent-solid); outline-offset: 2px; }
+
+:is(#hudLayout, .gs-pad) {
   width: 100%;
   min-height: 38px;
   padding: 8px 13px;
@@ -1698,18 +1702,18 @@ kbd {
   font-weight: 600;
   cursor: pointer;
 }
-#hudLayout:focus-visible {
+:is(#hudLayout, .gs-pad):focus-visible {
   outline: 2px solid var(--accent-solid);
   outline-offset: 2px;
 }
-#hudLayout option {
+:is(#hudLayout, .gs-pad) option {
   background: var(--surface-flat);
   color: var(--text-main);
 }
 @supports (appearance: base-select) {
-  #hudLayout, #hudLayout::picker(select) { appearance: base-select; }
-  #hudLayout { align-items: center; }
-  #hudLayout::picker-icon {
+  :is(#hudLayout, .gs-pad), :is(#hudLayout, .gs-pad)::picker(select) { appearance: base-select; }
+  :is(#hudLayout, .gs-pad) { align-items: center; }
+  :is(#hudLayout, .gs-pad)::picker-icon {
     content: "";
     width: 7px;
     height: 7px;
@@ -1718,8 +1722,8 @@ kbd {
     border-width: 0 2px 2px 0;
     rotate: 45deg;
   }
-  #hudLayout:open::picker-icon { rotate: 225deg; margin-block: 3px 0; }
-  #hudLayout::picker(select) {
+  :is(#hudLayout, .gs-pad):open::picker-icon { rotate: 225deg; margin-block: 3px 0; }
+  :is(#hudLayout, .gs-pad)::picker(select) {
     min-width: anchor-size(width);
     margin-block: 6px;
     padding: 5px;
@@ -1729,18 +1733,18 @@ kbd {
     box-shadow: 0 8px 22px var(--shadow-dark), inset 1px 1px 1px var(--rim-light);
     font: inherit;
   }
-  #hudLayout option {
+  :is(#hudLayout, .gs-pad) option {
     padding: 9px 11px;
     border-radius: 11px;
     cursor: pointer;
   }
-  #hudLayout option::checkmark { order: 1; margin-inline-start: auto; }
-  #hudLayout option:checked {
+  :is(#hudLayout, .gs-pad) option::checkmark { order: 1; margin-inline-start: auto; }
+  :is(#hudLayout, .gs-pad) option:checked {
     background: var(--surface-well);
     color: var(--accent-solid);
     box-shadow: var(--neu-inset-soft);
   }
-  #hudLayout option:is(:hover, :focus-visible) {
+  :is(#hudLayout, .gs-pad) option:is(:hover, :focus-visible) {
     background: var(--accent-grad-h);
     color: #fff;
     box-shadow: none;
