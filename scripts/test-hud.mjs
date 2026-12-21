@@ -110,3 +110,20 @@ test("global shift settings match the Rust config and survive a missing field", 
     assert.match(index, new RegExp(`id="${id}"`));
   }
 });
+
+test("signal health panel: every element exists and every label is translated", () => {
+  const index = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../web/app.js", import.meta.url), "utf8");
+  const ids = new Set([...app.matchAll(/el\("(sig[A-Za-z]+|btnSignalReset)"\)/g)].map((m) => m[1]));
+  assert.ok(ids.size >= 8, [...ids].join());
+  for (const id of ids) assert.match(index, new RegExp(`id="${id}"`), id);
+  const keys = new Set([
+    ...[...app.matchAll(/\["(sig[A-Za-z]+)", [^"]/g)].map((m) => m[1]),
+    ...[...index.matchAll(/data-i18n="((?:sig|titleSignal|eyebrowSignal|btnSignal)[A-Za-z]*)"/g)].map((m) => m[1]),
+  ]);
+  const dicts = app.match(/const I18N = \{\s*pt: \{([\s\S]*?)\n  \},\s*en: \{([\s\S]*?)\n  \},/);
+  assert.ok(dicts, "I18N pt/en blocks");
+  for (const key of keys) {
+    for (const dict of [dicts[1], dicts[2]]) assert.match(dict, new RegExp(`\\n    ${key}:`), key);
+  }
+});

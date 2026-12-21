@@ -30,6 +30,8 @@ pub(super) enum Event {
         length: Option<f64>,
         lead: Option<f64>,
         ascent: Option<f64>,
+        /// Checkpoints on the route, from `Calculating route stats for N CPs`.
+        checkpoints: Option<u32>,
         /// Chosen before the first checkpoint of the ride, so a lead-in follows.
         /// Otherwise the rider changed route mid-ride and is heading to it.
         start: bool,
@@ -42,8 +44,11 @@ pub(super) enum Event {
         name: String,
         lap: u32,
     },
-    /// `DROP IN LateJoin. Decision 7, checkpoint index 41, lapCount 0`: teleported
-    /// next to another rider; the next checkpoint follows `index`.
+    /// Teleported next to another rider (a pace partner, for example); `index` is the
+    /// last checkpoint passed, so the rider is already part-way along the route.
+    /// `DROP IN LateJoin. Decision 7, checkpoint index 41, lapCount 0`, or
+    /// `DROP IN Any-point route completion anchored at drop-in checkpoint 76. Route X`
+    /// (after which Zwift counts checkpoints from 1 again; see `Parser::anchor`).
     Join { time: u32, index: u32, lap: u32 },
     /// The route was switched off (U-turn or manual), or `Changing Route` to nothing.
     Off { time: u32 },
@@ -107,6 +112,7 @@ fn event(line: &str) -> Option<Event> {
             length: None,
             lead: None,
             ascent: None,
+            checkpoints: None,
             start: true,
         });
     }
@@ -124,6 +130,7 @@ fn event(line: &str) -> Option<Event> {
             length: None,
             lead: None,
             ascent: None,
+            checkpoints: None,
             start: true,
         });
     }
@@ -135,6 +142,17 @@ fn event(line: &str) -> Option<Event> {
             time,
             index: index.trim().parse().ok()?,
             lap: lap.checked_add(1).filter(|l| *l <= 10_000)?,
+        });
+    }
+    if let Some((_, text)) =
+        rest.split_once("[Teleport] ----DROP IN Any-point route completion anchored at drop-in checkpoint ")
+    {
+        let (index, _) = text.split_once(". Route ")?;
+        let index: u32 = index.trim().parse().ok()?;
+        return (index > 0).then_some(Event::Join {
+            time,
+            index,
+            lap: 1,
         });
     }
     if rest.contains("[Route] Setting Status Flag: MANUALLY_TURNED_OFF")
@@ -182,6 +200,21 @@ struct Parser {
     last_index: u32,
     /// No checkpoint or drop-in since `Starting Ride.` (or since the log began).
     riding: bool,
+    /// After an any-point drop-in at checkpoint `a`, Zwift numbers checkpoints from
+    /// the drop-in point: `Hit checkpoint k` is really checkpoint `a + k`.
+    anchor: Option<u32>,
+}
+
+/// Route checkpoint for the `k`-th checkpoint after an any-point drop-in at `anchor`.
+/// The last checkpoint is the finish, the same place as checkpoint 1 of the next lap.
+fn anchored(anchor: u32, k: u32, total: u32) -> u32 {
+    let gaps = total.saturating_sub(1).max(1);
+    let index = anchor.saturating_add(k);
+    if index > total {
+        (2 + (index - 2) % gaps).min(total.max(1))
+    } else {
+        index.max(1)
+    }
 }
 
 const MAX_EVENTS: usize = 20_000;
@@ -205,6 +238,18 @@ impl Parser {
             }
             return;
         }
+        if let Some((_, text)) = line.split_once("[Route] Calculating route stats for ") {
+            if let (Some(n), Some(Event::Route { checkpoints, .. })) = (
+                text.strip_suffix(" CPs")
+                    .and_then(|n| n.trim().parse::<u32>().ok())
+                    .filter(|n| (2..=100_000).contains(n)),
+                self.events.last_mut(),
+            ) && checkpoints.is_none()
+            {
+                *checkpoints = Some(n);
+            }
+            return;
+        }
         if line.contains("[GameState] Starting Ride.") {
             self.riding = false;
             return;
@@ -218,6 +263,7 @@ impl Parser {
                 length,
                 lead,
                 ascent,
+                checkpoints,
                 start,
                 ..
             } => {
@@ -230,30 +276,46 @@ impl Parser {
                         length: l,
                         lead: p,
                         ascent: a,
+                        checkpoints: c,
                         ..
                     }) = self.events.iter().rev().find(
                         |e| matches!(e, Event::Route { name: n, hash: Some(_), .. } if n == name),
                     )
                 {
-                    (*hash, *world, *length, *lead, *ascent) = (*h, *w, *l, *p, *a);
+                    (*hash, *world, *length, *lead, *ascent, *checkpoints) =
+                        (*h, *w, *l, *p, *a, *c);
                 }
                 if self.route.as_deref() != Some(name.as_str()) || *start {
                     (self.lap, self.last_index) = (1, 0);
+                    self.anchor = None;
                 }
                 self.route = Some(name.clone());
             }
             Event::Join { index, lap, .. } => {
                 self.riding = true;
                 (self.lap, self.last_index) = (*lap, *index);
+                // LateJoin keeps the route's own numbering; any-point drop-ins restart it.
+                self.anchor = line.contains("Any-point").then_some(*index);
             }
             Event::Off { .. } => {}
             Event::Checkpoint {
-                name, index, lap, ..
+                name,
+                index,
+                total,
+                lap,
+                ..
             } => {
                 self.riding = true;
                 if self.route.as_deref() != Some(name.as_str()) {
                     self.route = Some(name.clone());
                     (self.lap, self.last_index) = (1, 0);
+                    self.anchor = None;
+                }
+                if let Some(anchor) = self.anchor {
+                    *index = anchored(anchor, *index, *total);
+                    if *index < self.last_index {
+                        self.lap += 1;
+                    }
                 } else if *index == 1 && self.last_index > 1 {
                     self.lap += 1;
                 }
@@ -263,6 +325,7 @@ impl Parser {
             Event::End { .. } => {
                 self.route = None;
                 self.riding = false;
+                self.anchor = None;
                 (self.lap, self.last_index) = (1, 0);
             }
         }
@@ -284,6 +347,7 @@ impl Parser {
             if line.contains("[Route]")
                 || line.contains("[GameState]")
                 || line.contains("DROP IN LateJoin")
+                || line.contains("DROP IN Any-point")
             {
                 self.line(line);
             }
@@ -461,6 +525,7 @@ fn parses_route_selection_stats_and_ride_end() {
             length: None,
             lead: None,
             ascent: None,
+            checkpoints: None,
             start: true,
         })
     );
@@ -740,4 +805,121 @@ fn follows_the_most_recently_written_zwift_log_directory() {
     assert_eq!(newest([empty]), None);
     assert_eq!(newest(Vec::new()), None);
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn pace_partner_drop_ins_restore_the_real_checkpoint_at_once() {
+    // Real sequence: three pace partners in a row. Zwift logs the drop-in checkpoint,
+    // then counts `Hit checkpoint` from 1 again starting at that point.
+    let log = "[20:12:48] INFO LEVEL: [GameState] Starting Ride. {rideId: x}\r\r
+[20:13:20] INFO LEVEL: [Teleport] ----DROP IN Inheriting route hash of 2128890027, decision 4, checkpoint index 121\r\r
+[20:13:20] INFO LEVEL: [GameState] Changing Route. {previous:   Tempus Fugit, new:   Tempus Fugit}\r\r
+[20:13:20] INFO LEVEL: [Route] RouteComputer route-set routeHash=2128890027 worldId=1 route=  Tempus Fugit\r\r
+[20:13:20] INFO LEVEL: [Route] Calculating route stats for 169 CPs\r\r
+[20:13:20] INFO LEVEL: [Route] Route stats: 1723130.125000cm long with 246968.937500cm leadin and 2560.000000cm ascent\r\r
+[20:13:20] INFO LEVEL: [Teleport] ----DROP IN Any-point route completion anchored at drop-in checkpoint 121. Route   Tempus Fugit\r\r
+[20:13:24] INFO LEVEL: [Route] Hit checkpoint 1 out of 169 on route: \"  Tempus Fugit\"\r\r
+[20:13:33] INFO LEVEL: [Route] Hit checkpoint 2 out of 169 on route: \"  Tempus Fugit\"\r\r
+[20:14:22] INFO LEVEL: [Teleport] ----DROP IN Inheriting route hash of 3378411990, decision 10, checkpoint index 76\r\r
+[20:14:22] INFO LEVEL: [GameState] Changing Route. {previous:   Tempus Fugit, new:   Waisted 8}\r\r
+[20:14:22] INFO LEVEL: [Route] RouteComputer route-set routeHash=3378411990 worldId=1 route=  Waisted 8\r\r
+[20:14:22] INFO LEVEL: [Route] Calculating route stats for 278 CPs\r\r
+[20:14:22] INFO LEVEL: [Route] Route stats: 3068652.250000cm long with 925.105164cm leadin and 14390.912109cm ascent\r\r
+[20:14:22] INFO LEVEL: [Teleport] ----DROP IN Any-point route completion anchored at drop-in checkpoint 76. Route   Waisted 8\r\r
+[20:15:21] INFO LEVEL: [Route] Hit checkpoint 1 out of 278 on route: \"  Waisted 8\"\r\r
+[20:15:48] INFO LEVEL: [Route] Hit checkpoint 2 out of 278 on route: \"  Waisted 8\"\r\r
+[20:15:50] INFO LEVEL: [GameState] Changing Route. {previous:   Waisted 8, new:   Ocean Lava Cliffside Loop}\r\r
+[20:15:50] INFO LEVEL: [Route] RouteComputer route-set routeHash=1386460176 worldId=1 route=  Ocean Lava Cliffside Loop\r\r
+[20:15:50] INFO LEVEL: [Route] Calculating route stats for 162 CPs\r\r
+[20:15:50] INFO LEVEL: [Teleport] ----DROP IN Any-point route completion anchored at drop-in checkpoint 48. Route   Ocean Lava Cliffside Loop\r\r
+[20:15:52] INFO LEVEL: [Route] Hit checkpoint 1 out of 162 on route: \"  Ocean Lava Cliffside Loop\"\r\r
+";
+    let mut p = Parser::default();
+    p.feed(log.as_bytes());
+    let summary: Vec<String> = p
+        .events
+        .iter()
+        .map(|e| match e {
+            Event::Route {
+                name,
+                checkpoints,
+                start,
+                ..
+            } => format!("route {name} {checkpoints:?} {start}"),
+            Event::Join { index, lap, .. } => format!("join {index} lap {lap}"),
+            Event::Checkpoint {
+                index, total, lap, ..
+            } => format!("cp {index}/{total} lap {lap}"),
+            Event::Off { .. } => "off".into(),
+            Event::End { .. } => "end".into(),
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            "route Tempus Fugit None true",
+            "route Tempus Fugit Some(169) true",
+            "join 121 lap 1",
+            "cp 122/169 lap 1",
+            "cp 123/169 lap 1",
+            "route Waisted 8 None false",
+            "route Waisted 8 Some(278) false",
+            "join 76 lap 1",
+            "cp 77/278 lap 1",
+            "cp 78/278 lap 1",
+            "route Ocean Lava Cliffside Loop None false",
+            "route Ocean Lava Cliffside Loop Some(162) false",
+            "join 48 lap 1",
+            "cp 49/162 lap 1",
+        ]
+    );
+    // The name-only change inherits the checkpoint count of the route it names.
+    let live = p.live();
+    assert!(matches!(&live[0], Event::Route { checkpoints: Some(162), .. }));
+}
+
+#[test]
+fn anchored_checkpoints_wrap_at_the_finish_and_count_a_lap() {
+    assert_eq!(anchored(76, 1, 278), 77);
+    assert_eq!(anchored(270, 8, 278), 278);
+    assert_eq!(anchored(270, 9, 278), 2);
+    assert_eq!(anchored(270, 278, 278), 271);
+    assert_eq!(anchored(1, 1, 2), 2);
+    assert_eq!(anchored(3, 4, 1), 1);
+    assert!((1..=10).contains(&anchored(u32::MAX, 5, 10)));
+
+    let mut p = Parser::default();
+    let lines = [
+        "[10:00:00] [Route] RouteComputer route-set routeHash=1 worldId=1 route=Loop",
+        "[10:00:00] [Route] Calculating route stats for 10 CPs",
+        "[10:00:00] [Teleport] ----DROP IN Any-point route completion anchored at drop-in checkpoint 7. Route Loop",
+        "[10:00:10] [Route] Hit checkpoint 1 out of 10 on route: \"Loop\"",
+        "[10:00:20] [Route] Hit checkpoint 3 out of 10 on route: \"Loop\"",
+        "[10:00:30] [Route] Hit checkpoint 4 out of 10 on route: \"Loop\"",
+        "[10:00:40] [GameState] Ending Ride.",
+        // A later ride without a drop-in uses Zwift's own numbering again.
+        "[10:10:00] [GameState] Starting Ride.",
+        "[10:10:00] [Route] RouteComputer route-set routeHash=1 worldId=1 route=Loop",
+        "[10:10:30] [Route] Hit checkpoint 4 out of 10 on route: \"Loop\"",
+    ];
+    for line in lines {
+        p.line(line);
+    }
+    let cps: Vec<_> = p
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Checkpoint { index, lap, .. } => Some((*index, *lap)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cps, [(8, 1), (10, 1), (2, 2), (4, 1)]);
+    // Invalid drop-in lines are ignored.
+    for bad in [
+        "[10:00:00] [Teleport] ----DROP IN Any-point route completion anchored at drop-in checkpoint 0. Route Loop",
+        "[10:00:00] [Teleport] ----DROP IN Any-point route completion anchored at drop-in checkpoint x. Route Loop",
+        "[10:00:00] [Teleport] ----DROP IN Any-point route completion anchored at drop-in checkpoint 5",
+    ] {
+        assert!(event(bad).is_none(), "{bad}");
+    }
 }

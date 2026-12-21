@@ -46,6 +46,8 @@ const MSG_CHANNEL_STATUS: u8 = 0x52;
 
 // ANT Channel Event Codes (quando msg_id == 0x40 e payload[1] == 0x01)
 const EVENT_RX_SEARCH_TIMEOUT: u8 = 0x01;
+/// Pacote esperado no período do canal não chegou (perda de pacote).
+const EVENT_RX_FAIL: u8 = 0x02;
 const EVENT_TRANSFER_TX_COMPLETED: u8 = 0x05;
 const EVENT_TRANSFER_TX_FAILED: u8 = 0x06;
 const EVENT_CHANNEL_CLOSED: u8 = 0x07;
@@ -584,6 +586,19 @@ pub struct Page19Tracker {
     cadence_rpm: u8,
     /// `true` se o último `update()` trouxe pacote novo real (não repetição de buffer).
     last_progressed: bool,
+    /// O que o último `update()` fez (só diagnóstico; não altera o cálculo).
+    last_filters: Page19Filters,
+}
+
+/// Filtros que atuaram no último pacote da Page 0x19 (painel de saúde do sinal).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Page19Filters {
+    /// Glitch isolado de 0 W segurado (com cadência ativa).
+    pub zero_filtered: bool,
+    /// Potência recuperada por `accumulated_power` (perda de pacote ou 0 W com energia).
+    pub accum_recovered: bool,
+    /// Buffer congelado: potência e cadência zeradas após 5 s sem mudança.
+    pub frozen: bool,
 }
 
 impl Page19Tracker {
@@ -611,7 +626,13 @@ impl Page19Tracker {
             power_watts: 0,
             cadence_rpm: 0,
             last_progressed: false,
+            last_filters: Page19Filters::default(),
         }
+    }
+
+    /// Filtros que atuaram no último `update()`.
+    pub fn last_filters(&self) -> Page19Filters {
+        self.last_filters
     }
 
     /// Última potência instantânea bruta recebida na Page 0x19 (0 se congelada).
@@ -631,6 +652,7 @@ impl Page19Tracker {
         let pkt_pow = page.power_watts.unwrap_or(self.packet_power_watts);
         let prev_event_count = self.last_event_count;
         let prev_accum_power = self.last_accum_power;
+        self.last_filters = Page19Filters::default();
 
         // Compara com o último *pacote*, não com o valor reportado: depois de zerar um
         // buffer congelado, o mesmo pacote repetido não pode contar como mudança.
@@ -656,6 +678,7 @@ impl Page19Tracker {
                         if avg <= Self::MAX_PLAUSIBLE_AVG_POWER
                             && (delta_events > 1 || pkt_pow == 0)
                         {
+                            self.last_filters.accum_recovered = avg != pkt_pow;
                             resolved_power = avg;
                         }
                     }
@@ -679,6 +702,7 @@ impl Page19Tracker {
                     .is_none_or(|t| now.duration_since(t) >= Self::ZERO_GLITCH_COOLDOWN);
 
             let reported_power = if can_bridge_zero {
+                self.last_filters.zero_filtered = true;
                 self.zero_glitch_held = true;
                 self.last_zero_glitch_at = Some(now);
                 self.power_watts
@@ -712,6 +736,7 @@ impl Page19Tracker {
             self.zero_glitch_held = false;
         } else if now.duration_since(self.last_change) > Self::STALE_AFTER {
             // Proteção contra buffer congelado quando o ciclista para de pedalar
+            self.last_filters.frozen = self.power_watts > 0 || self.cadence_rpm > 0;
             self.power_watts = 0;
             self.raw_power_watts = 0;
             self.cadence_rpm = 0;
@@ -1106,6 +1131,7 @@ fn ant_worker_loop(
                     Err(_) => consecutive_failures.saturating_add(1),
                 };
                 if let Err(err) = result {
+                    crate::signal::record(|s| s.stick_restarts = s.stick_restarts.saturating_add(1));
                     warn!("Sessão ANT+ encerrada: {}", err);
                     let _ = event_tx.send(AntEvent::TrainerDisconnected);
                     let _ = event_tx.send(AntEvent::HrmDisconnected);
@@ -1556,6 +1582,9 @@ fn run_ant_session(
     let mut latest_speed_kmh: f64 = 0.0;
     let mut latest_speed_updated_at: Option<Instant> = None;
     let mut stick_watchdog = StickWatchdog::new(Instant::now());
+    // Comando urgente (marcha, inclinação...) ainda não confirmado pelo rolo: (rev, desde).
+    let mut last_urgent_rev = cmd_rx.borrow().urgent_rev;
+    let mut urgent_since: Option<(u64, Instant)> = None;
 
     while !simulator_flag.load(Ordering::Relaxed) && !release_usb_flag.load(Ordering::Relaxed) {
         if rescan_flag.swap(false, Ordering::Relaxed) {
@@ -1584,6 +1613,14 @@ fn run_ant_session(
                 let _ = event_tx.send(AntEvent::HrmDisconnected);
             }
             info!("Canal 1 ANT+ HRM desativado");
+        }
+
+        let urgent_rev = cmd_rx.borrow().urgent_rev;
+        if urgent_rev != last_urgent_rev {
+            last_urgent_rev = urgent_rev;
+            // Mantém o instante do primeiro pedido ainda pendente (trocas em sequência).
+            let since = urgent_since.map_or_else(Instant::now, |(_, t)| t);
+            urgent_since = Some((urgent_rev, since));
         }
 
         // Leitura não-bloqueante (timeout curto de 35ms para resposta rápida nas trocas de marcha)
@@ -1615,12 +1652,37 @@ fn run_ant_session(
                                         let _ = send_ant(transport, MSG_OPEN_CHANNEL, &[CH_FEC]);
                                     }
                                     EVENT_RX_FAIL_GO_TO_SEARCH => {
+                                        crate::signal::record(|s| s.searches = s.searches.saturating_add(1));
                                         debug!("ANT+ FE-C perdeu sincronia com o rolo — voltando para busca...");
                                     }
+                                    EVENT_RX_FAIL => {
+                                        crate::signal::record(|s| s.fec.add(Instant::now(), 0, 1));
+                                    }
                                     EVENT_TRANSFER_TX_COMPLETED => {
-                                        tx_sched.on_tx_completed(Instant::now());
+                                        let now = Instant::now();
+                                        if let Some((kind, sent)) = tx_sched.tx_in_flight {
+                                            let shift = match (kind, urgent_since) {
+                                                (PendingTx::Resistance(c), Some((rev, since)))
+                                                    if c.urgent_rev >= rev =>
+                                                {
+                                                    urgent_since = None;
+                                                    Some(now.duration_since(since))
+                                                }
+                                                _ => None,
+                                            };
+                                            if !matches!(kind, PendingTx::Stale) {
+                                                crate::signal::record(|s| {
+                                                    s.tx_acked(now, now.duration_since(sent));
+                                                    if let Some(latency) = shift {
+                                                        s.shift_acked(latency);
+                                                    }
+                                                });
+                                            }
+                                        }
+                                        tx_sched.on_tx_completed(now);
                                     }
                                     EVENT_TRANSFER_TX_FAILED | EVENT_CHANNEL_COLLISION => {
+                                        crate::signal::record(|s| s.tx.add(Instant::now(), 0, 1));
                                         debug!(
                                             "ANT+ TX falhou/colidiu (0x{:02X}) — reagendando no próximo slot",
                                             code
@@ -1641,6 +1703,9 @@ fn run_ant_session(
                                     }
                                     EVENT_RX_SEARCH_TIMEOUT | EVENT_RX_FAIL_GO_TO_SEARCH => {
                                         debug!("ANT+ HRM em busca (event 0x{:02X})", code);
+                                    }
+                                    EVENT_RX_FAIL if hrm_connected => {
+                                        crate::signal::record(|s| s.hrm.add(Instant::now(), 0, 1));
                                     }
                                     _ => {
                                         debug!("ANT+ ch1 event: 0x{:02X}", code);
@@ -1669,6 +1734,10 @@ fn run_ant_session(
                         if ch == CH_FEC {
                             last_rx_time = Instant::now();
                             tx_slot = FecTxSlot(Some(last_rx_time));
+                            crate::signal::record(|s| {
+                                s.fec.add(last_rx_time, 1, 0);
+                                s.last_packet = Some(last_rx_time);
+                            });
 
                             // Extrai Device ID da extensão se presente (flag bit 7 = 0x80)
                             if let Some(id) = extended_device_id(&payload)
@@ -1715,6 +1784,14 @@ fn run_ant_session(
                                     let (power_watts, cadence_rpm) = page19.update(decoded, now);
                                     let raw_power_watts = page19.raw_power_watts();
                                     let page19_progressed = page19.last_progressed();
+                                    let filters = page19.last_filters();
+                                    if filters != Page19Filters::default() {
+                                        crate::signal::record(|s| {
+                                            s.zero_filtered += u32::from(filters.zero_filtered);
+                                            s.accum_recovered += u32::from(filters.accum_recovered);
+                                            s.frozen += u32::from(filters.frozen);
+                                        });
+                                    }
                                     let _ = event_tx.send(AntEvent::Telemetry {
                                         power_watts,
                                         raw_power_watts,
@@ -1729,6 +1806,7 @@ fn run_ant_session(
                         } else if ch == CH_HRM && hrm_channel_open {
                             let now = Instant::now();
                             last_hrm_rx_time = now;
+                            crate::signal::record(|s| s.hrm.add(now, 1, 0));
 
                             if let Some(id) = extended_device_id(&payload)
                                 && id != hrm_device_id {
@@ -2542,5 +2620,40 @@ mod edge_case_tests {
         let pkt2 = decode_fec_page19(&page19(11, 90, 220));
         let _ = tracker.update(pkt2, t0 + Duration::from_millis(1000));
         assert!(tracker.last_progressed());
+    }
+    #[test]
+    fn page19_filters_are_reported_once_without_changing_the_result() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let none = Page19Filters::default();
+        let mut t = Page19Tracker::new(t0);
+        assert_eq!(t.update(decode_fec_page19(&page19_accum(10, 85, 1000, 500)), t0), (500, 85));
+        assert_eq!(t.last_filters(), none);
+
+        // Perda de 2 pacotes: potência recuperada pela energia acumulada.
+        assert_eq!(t.update(decode_fec_page19(&page19_accum(13, 80, 2000, 0)), ms(750)), (333, 80));
+        assert_eq!(t.last_filters(), Page19Filters { accum_recovered: true, ..none });
+        // Pacote seguinte normal (Δaccum coerente com o instantâneo): nada sinalizado.
+        assert_eq!(t.update(decode_fec_page19(&page19_accum(14, 80, 2300, 300)), ms(1000)), (300, 80));
+        assert_eq!(t.last_filters(), none);
+
+        // Glitch isolado de 0 W com cadência (sem energia acumulada): segurado uma vez.
+        let mut g = Page19Tracker::new(t0);
+        g.update(decode_fec_page19(&page19(10, 85, 500)), t0);
+        assert_eq!(g.update(decode_fec_page19(&page19(11, 82, 0)), ms(250)), (500, 82));
+        assert_eq!(g.last_filters(), Page19Filters { zero_filtered: true, ..none });
+        assert_eq!(g.update(decode_fec_page19(&page19(12, 82, 0)), ms(500)), (0, 82));
+        assert_eq!(g.last_filters(), none);
+
+        // Buffer congelado: sinaliza só na transição para zero.
+        let mut f = Page19Tracker::new(t0);
+        let frozen = decode_fec_page19(&page19(10, 85, 250));
+        f.update(frozen, t0);
+        f.update(frozen, ms(3000));
+        assert_eq!(f.last_filters(), none);
+        assert_eq!(f.update(frozen, ms(5100)), (0, 0));
+        assert_eq!(f.last_filters(), Page19Filters { frozen: true, ..none });
+        assert_eq!(f.update(frozen, ms(6000)), (0, 0));
+        assert_eq!(f.last_filters(), none);
     }
 }

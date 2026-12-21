@@ -21,6 +21,7 @@ pub mod libusb0_win;
 pub mod openbikecontrol;
 pub mod physics;
 pub mod session_log;
+pub mod signal;
 pub mod single_instance;
 pub mod tui;
 pub mod web;

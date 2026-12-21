@@ -68,6 +68,46 @@ test("drop-ins, mid-ride route changes, switched-off routes and foreign checkpoi
   assert.equal(foreign.progress, 0.3 + 0.1 / 10);
 });
 
+test("switching pace partner shows the new route and position at once", () => {
+  // Real order (pace partner switch): ride on Tempus Fugit, then a drop-in onto
+  // Waisted 8 at checkpoint 76; the next checkpoint arrives a minute later.
+  const events = [
+    route(0, "Tempus Fugit", { start: true, checkpoints: 169, length: 17231 }),
+    { kind: "join", time: 0, index: 121, lap: 1 },
+    cp(4, 122, "Tempus Fugit", 1, 169),
+    cp(13, 123, "Tempus Fugit", 1, 169),
+    route(62, "Waisted 8", { hash: 3378411990, start: false, checkpoints: 278, length: 30686 }),
+    { kind: "join", time: 62, index: 76, lap: 1 },
+    cp(121, 77, "Waisted 8", 1, 278),
+  ];
+  const now = locate(events, 63);
+  assert.equal(now.phase, "route");
+  assert.equal(now.name, "Waisted 8");
+  assert.equal(now.hash, 3378411990);
+  assert.equal(now.index, 76);
+  assert.equal(now.progress, 75 / 277);
+  assert.equal(now.since, 1);
+  // The tracker moves on from the drop-in point with the rider's power.
+  const track = createTracker();
+  const ride = { power: 250, mass: 84 };
+  track(locate(events, 62), ride, null, 62);
+  const later = track(locate(events, 72), ride, null, 72);
+  assert.ok(later.progress > now.progress && later.progress < 76 / 277, later.progress);
+  // Then the next checkpoint takes over (consecutive, so it calibrates the model).
+  assert.equal(locate(events, 121).index, 77);
+  assert.equal(locate(events, 121).progress, 76 / 277);
+  // Still on the previous route before the switch.
+  assert.equal(locate(events, 61).name, "Tempus Fugit");
+  // Without the checkpoint count (older logs) it waits for a checkpoint, as before.
+  const old = events.map((e) => (e.kind === "route" ? { ...e, checkpoints: undefined } : e));
+  assert.equal(locate(old, 63).phase, "joining");
+  // A drop-in index beyond the route is not trusted.
+  const bad = events.map((e) => (e.kind === "join" && e.index === 76 ? { ...e, index: 999 } : e));
+  assert.equal(locate(bad, 63).phase, "joining");
+  // An old drop-in is stale like any checkpoint.
+  assert.equal(locate(events.slice(0, 6), 200).stale, true);
+});
+
 test("a known route survives a stop; unknown stale checkpoints expire; midnight is crossed", () => {
   const known = [route(0), cp(10, 3), cp(20, 4)];
   const stopped = locate(known, 500);

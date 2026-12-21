@@ -1516,7 +1516,36 @@ kbd {
 .logs-view {
   flex: 1;
   display: flex;
+  flex-direction: column;
+  gap: 18px;
 }
+
+.signal-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+@media (max-width: 900px) {
+  .signal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.sig-list { margin: 6px 0 0; display: grid; gap: 4px; font-size: 0.78rem; }
+.sig-list > div { display: flex; justify-content: space-between; gap: 8px; }
+.sig-list dt { color: var(--text-muted); }
+.sig-list dd { margin: 0; font-weight: 700; color: var(--text-strong); font-variant-numeric: tabular-nums; text-align: right; }
+.sig-chip, #sigSummary { white-space: nowrap; }
+.sig-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-well);
+  box-shadow: var(--neu-inset-soft);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.sig-good { color: var(--ok) !important; }
+.sig-fair { color: var(--warn) !important; }
+.sig-poor { color: var(--err) !important; }
 
 .logs-card {
   flex: 1;
