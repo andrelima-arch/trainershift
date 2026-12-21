@@ -69,6 +69,12 @@ const I18N = {
     sigSim: "Simulador ativo · sem rádio ANT+",
     sigDemo: "Prévia sem hardware",
     sigAgo: (s) => `há ${s < 10 ? s.toFixed(1) : Math.round(s)} s`,
+    secZones: "Zonas de treino",
+    hintZones:
+      "Colore a potência (as seis zonas do Zwift, % do FTP) e a frequência cardíaca (cinco zonas, % da FC máxima) no HUD e no cockpit. Deixe 0 para desligar.",
+    lblFtp: "FTP (50 a 600)",
+    lblMaxHr: "FC máxima (100 a 230)",
+    useZwiftFtp: (w) => `Usar ${w} W do Zwift`,
     secGlobalShift: "Marcha com o jogo em primeiro plano",
     hintGlobalShift:
       "Troque marcha pelo teclado, controle remoto ou gamepad com o Zwift em foco. As teclas de marcha só deixam de chegar ao jogo quando trocam a marcha.",
@@ -280,6 +286,12 @@ const I18N = {
     sigSim: "Simulator on · no ANT+ radio",
     sigDemo: "Preview without hardware",
     sigAgo: (s) => `${s < 10 ? s.toFixed(1) : Math.round(s)} s ago`,
+    secZones: "Training zones",
+    hintZones:
+      "Colours power (Zwift's six zones, % of FTP) and heart rate (five zones, % of max HR) on the HUD and the cockpit. Leave 0 to turn them off.",
+    lblFtp: "FTP (50 to 600)",
+    lblMaxHr: "Max heart rate (100 to 230)",
+    useZwiftFtp: (w) => `Use ${w} W from Zwift`,
     secGlobalShift: "Shift with the game in front",
     hintGlobalShift:
       "Shift gears from the keyboard, a remote or a gamepad while Zwift has the focus. The shift keys are kept from the game only when they change gear.",
@@ -1084,6 +1096,7 @@ function render(state) {
   }
 
   // Telemetria & Onda de Potência
+  paintZones(state);
   el("valPower").textContent = telemetry.power_watts;
   el("valCadence").textContent = telemetry.cadence_rpm;
   const hrVal = Number(telemetry.heart_rate_bpm || 0);
@@ -1449,6 +1462,8 @@ function openSettingsModal() {
   el("btnSettingsSave").textContent = t("btnSave");
   gsCapture = null;
   syncGlobalShift();
+  syncZoneSettings();
+  suggestZwiftFtp();
   refreshGlobalShiftStatus();
   clearInterval(gsStatusTimer);
   gsStatusTimer = setInterval(refreshGlobalShiftStatus, 2000);
@@ -1731,6 +1746,76 @@ el("btnCopyLogs").addEventListener("click", async () => {
       btn.textContent = t("btnCopy");
     }, 1500);
   } catch (_) {}
+});
+
+// Zonas de treino: só cor (barra no card + selo Zn), como num ciclocomputador.
+const zoneSmoother = window.zwiftAntZones?.createSmoother(3);
+
+function paintZone(valueId, tagId, zone, color) {
+  const tile = el(valueId)?.closest(".metric-tile");
+  const tag = el(tagId);
+  if (!tile || !tag) return;
+  tile.classList.toggle("zoned", Boolean(zone));
+  tag.classList.toggle("hidden", !zone);
+  if (zone) {
+    tile.style.setProperty("--zone", color);
+    tag.textContent = `Z${zone}`;
+  } else {
+    tile.style.removeProperty("--zone");
+  }
+}
+
+function paintZones(state) {
+  const zones = window.zwiftAntZones;
+  if (!zones || !zoneSmoother) return;
+  const cfg = state.config || {};
+  const tel = state.telemetry || {};
+  const riding = state.devices?.trainer_connected;
+  const watts = zoneSmoother(riding ? Number(tel.power_watts) : NaN, Date.now() / 1000);
+  const pz = riding ? zones.powerZone(watts, cfg.ftp_w) : null;
+  paintZone("valPower", "zonePower", pz, zones.powerColor(pz));
+  const hz = state.devices?.hrm_connected ? zones.hrZone(Number(tel.heart_rate_bpm), cfg.max_hr_bpm) : null;
+  paintZone("valHeartRate", "zoneHr", hz, zones.hrColor(hz));
+}
+
+function syncZoneSettings() {
+  const cfg = latestState?.config || {};
+  if (document.activeElement !== el("setFtp")) el("setFtp").value = String(cfg.ftp_w || 0);
+  if (document.activeElement !== el("setMaxHr")) el("setMaxHr").value = String(cfg.max_hr_bpm || 0);
+}
+
+async function saveZones() {
+  const int = (id) => Math.round(Number(String(el(id).value || "0").replace(",", ".")) || 0);
+  const ftp = int("setFtp");
+  const hr = int("setMaxHr");
+  await post("/api/zones", {
+    ftp_w: ftp >= 50 && ftp <= 600 ? ftp : 0,
+    max_hr_bpm: hr >= 100 && hr <= 230 ? hr : 0,
+  });
+  syncZoneSettings();
+}
+
+async function suggestZwiftFtp() {
+  const btn = el("btnUseZwiftFtp");
+  btn.classList.add("hidden");
+  if (getDemoBackend()) return;
+  try {
+    const res = await fetch("/api/route-log/0");
+    const ftp = res.ok ? (await res.json()).ftp : null;
+    if (ftp > 0 && ftp !== latestState?.config?.ftp_w) {
+      btn.textContent = t("useZwiftFtp", ftp);
+      btn.dataset.ftp = String(ftp);
+      btn.classList.remove("hidden");
+    }
+  } catch (_) {}
+}
+
+el("setFtp").addEventListener("change", saveZones);
+el("setMaxHr").addEventListener("change", saveZones);
+el("btnUseZwiftFtp").addEventListener("click", () => {
+  el("setFtp").value = el("btnUseZwiftFtp").dataset.ftp || "0";
+  el("btnUseZwiftFtp").classList.add("hidden");
+  saveZones();
 });
 
 // Saúde do sinal ANT+ (perda de pacotes, confirmação de comandos, filtros de potência)

@@ -1693,6 +1693,16 @@ impl Bridge {
         snap
     }
 
+    pub async fn set_zones(&self, ftp_w: u16, max_hr_bpm: u8) -> UiStateSnapshot {
+        let mut s = self.state.write().await;
+        s.config.ftp_w = crate::config::sanitize_ftp(ftp_w);
+        s.config.max_hr_bpm = crate::config::sanitize_max_hr(max_hr_bpm);
+        s.config.save();
+        let snap = s.snapshot();
+        let _ = self.ui_tx.send(snap.clone());
+        snap
+    }
+
     pub async fn set_global_shift(&self, mut cfg: GlobalShiftConfig) -> UiStateSnapshot {
         cfg.sanitize();
         crate::global_shift::configure(cfg.clone());

@@ -1520,6 +1520,18 @@ kbd {
   gap: 18px;
 }
 
+.zone-tag {
+  margin-left: auto;
+  align-self: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--zone, transparent);
+  color: #10151c;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+.metric-tile.zoned { box-shadow: var(--neu-btn-shadow), inset 0 3px 0 var(--zone); }
+
 .signal-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

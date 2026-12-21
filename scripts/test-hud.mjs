@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
 const html = readFileSync(new URL("../web/hud.html", import.meta.url), "utf8");
+const zones = createRequire(import.meta.url)("../web/zones.js");
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 function mount(options) {
   const children = Array.from({ length: 6 }, () => ({
-    firstElementChild: {}, lastElementChild: {},
+    firstElementChild: {}, lastElementChild: { style: {} },
   }));
   const main = {
     children,
@@ -24,6 +26,7 @@ function mount(options) {
     window: {
       ipc: { postMessage: message => messages.push(JSON.parse(message)) },
       addEventListener() {},
+      zwiftAntZones: zones,
     },
     ResizeObserver: class {
       constructor(callback) { main.resize = callback; }
@@ -36,7 +39,12 @@ function mount(options) {
     },
     setTimeout() {},
   });
-  return { main, messages, socket, values: () => children.map(c => c.lastElementChild.textContent) };
+  return {
+    main, messages, socket,
+    values: () => children.map(c => c.lastElementChild.textContent),
+    colors: () => children.map(c => c.lastElementChild.style.color),
+    labels: () => children.map(c => c.firstElementChild.textContent),
+  };
 }
 
 test("HUD distinguishes zero watts from missing sensors and clears disconnected values", () => {
@@ -126,4 +134,78 @@ test("signal health panel: every element exists and every label is translated", 
   for (const key of keys) {
     for (const dict of [dicts[1], dicts[2]]) assert.match(dict, new RegExp(`\\n    ${key}:`), key);
   }
+});
+
+test("power zones follow Zwift's six bands of FTP", () => {
+  const cases = [[0, 1], [149, 1], [150, 2], [189, 2], [190, 3], [224, 3], [225, 4],
+    [262, 4], [263, 5], [297, 5], [298, 6], [2000, 6]];
+  for (const [watts, zone] of cases) assert.equal(zones.powerZone(watts, 250), zone, `${watts} W`);
+  assert.equal(zones.powerZone(200, 0), null);
+  assert.equal(zones.powerZone(200, undefined), null);
+  assert.equal(zones.powerZone(NaN, 250), null);
+  assert.equal(zones.powerZone(-5, 250), null);
+  assert.equal(zones.powerColor(null), null);
+  assert.equal(zones.powerColor(6), zones.POWER_COLORS[5]);
+});
+
+test("heart rate zones use five bands of max HR and need a reading", () => {
+  const cases = [[1, 1], [119, 1], [120, 2], [139, 2], [140, 3], [159, 3], [160, 4],
+    [179, 4], [180, 5], [230, 5]];
+  for (const [bpm, zone] of cases) assert.equal(zones.hrZone(bpm, 200), zone, `${bpm} bpm`);
+  assert.equal(zones.hrZone(0, 200), null);
+  assert.equal(zones.hrZone(150, 0), null);
+  assert.equal(zones.hrColor(5), zones.HR_COLORS[4]);
+});
+
+test("zone smoother averages the last seconds and resets on a gap", () => {
+  const smooth = zones.createSmoother(3);
+  assert.equal(smooth(100, 0), 100);
+  assert.equal(smooth(200, 1), 150);
+  assert.equal(smooth(300, 2), 200);
+  assert.equal(smooth(400, 3), 300); // the sample at t=0 left the window
+  assert.equal(smooth(NaN, 4), null);
+  assert.equal(smooth(50, 5), 50);
+});
+
+test("HUD colours power and heart rate by zone only when configured", () => {
+  const { socket, values, colors, labels } = mount(null);
+  const devices = { trainer_connected: true, hrm_connected: true, zwift_connected: true };
+  const telemetry = { power_watts: 240, cadence_rpm: 90, virtual_gear: 12,
+    heart_rate_bpm: 170, zwift_grade_pct: 1, rider_weight_kg: 80 };
+  const send = (config) => socket.onmessage({ data: JSON.stringify({ devices, telemetry, config }) });
+  send({ ftp_w: 0, max_hr_bpm: 0 });
+  assert.deepEqual(colors(), Array(6).fill(""));
+  assert.equal(labels()[0], "Potência");
+  send({ ftp_w: 250, max_hr_bpm: 190 });
+  assert.equal(values()[0], 240);
+  const c = colors();
+  assert.equal(c[0], zones.POWER_COLORS[3]); // 240 W of 250 → Z4
+  assert.equal(c[5], zones.POWER_COLORS[3]);
+  assert.equal(c[2], zones.HR_COLORS[3]); // 170 of 190 bpm → Z4
+  assert.deepEqual([c[1], c[3], c[4]], ["", "", ""]);
+  assert.equal(labels()[0], "Potência · Z4");
+  assert.equal(labels()[2], "FC · Z4");
+  devices.hrm_connected = false;
+  devices.trainer_connected = false;
+  send({ ftp_w: 250, max_hr_bpm: 190 });
+  assert.deepEqual(colors(), Array(6).fill(""));
+  assert.equal(labels()[0], "Potência");
+});
+
+test("zone settings exist in the page and are translated", () => {
+  const index = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../web/app.js", import.meta.url), "utf8");
+  for (const id of ["zonePower", "zoneHr", "setFtp", "setMaxHr", "btnUseZwiftFtp", "zoneSettings"]) {
+    assert.match(index, new RegExp(`id="${id}"`), id);
+  }
+  assert.match(index, /<script src="\.\/zones\.js"><\/script>\s*<script src="\.\/app\.js">/);
+  for (const key of ["secZones", "hintZones", "lblFtp", "lblMaxHr", "useZwiftFtp"]) {
+    assert.equal(app.match(new RegExp(`\\b${key}:`, "g"))?.length, 2, key);
+  }
+  for (const key of ["secZones", "hintZones", "lblFtp", "lblMaxHr"]) {
+    assert.match(index, new RegExp(`data-i18n="${key}"`), key);
+  }
+  const config = readFileSync(new URL("../src/config.rs", import.meta.url), "utf8");
+  assert.match(config, /pub ftp_w: u16/);
+  assert.match(config, /pub max_hr_bpm: u8/);
 });

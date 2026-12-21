@@ -344,6 +344,7 @@
             <div class="metric-val-row">
               <span id="valPower" class="metric-num text-accent">0</span>
               <span class="metric-unit">W</span>
+              <span id="zonePower" class="zone-tag hidden"></span>
             </div>
           </div>
           <div class="metric-tile">
@@ -358,6 +359,7 @@
             <div class="metric-val-row">
               <span id="valHeartRate" class="metric-num text-hr">--</span>
               <span class="metric-unit">bpm</span>
+              <span id="zoneHr" class="zone-tag hidden"></span>
             </div>
           </div>
           <div class="metric-tile">
@@ -613,6 +615,34 @@
               <label><input type="checkbox">W/kg</label>
             </div>
           </div>
+          <div id="zoneSettings" class="settings-section">
+            <div class="settings-section-head">
+              <span class="micro-label" data-i18n="secZones">Training zones</span>
+              <span class="soft-chip chip-live" data-i18n="badgeLive">Live</span>
+            </div>
+            <p class="settings-hint" data-i18n="hintZones">
+              Colours power (Zwift's six zones, % of FTP) and heart rate (five zones, % of max HR) on the HUD and the cockpit. Leave 0 to turn them off.
+            </p>
+            <div class="settings-grid-2">
+              <label class="settings-field">
+                <div class="sf-lbl-row">
+                  <span class="sf-lbl" data-i18n="lblFtp">FTP (50 to 600)</span>
+                  <button type="button" id="btnUseZwiftFtp" class="sf-quick-link hidden"></button>
+                </div>
+                <div class="sf-input-wrap neu-inset">
+                  <input id="setFtp" type="number" min="0" max="600" step="1" value="0" />
+                  <span class="sf-unit">W</span>
+                </div>
+              </label>
+              <label class="settings-field">
+                <span class="sf-lbl" data-i18n="lblMaxHr">Max heart rate (100 to 230)</span>
+                <div class="sf-input-wrap neu-inset">
+                  <input id="setMaxHr" type="number" min="0" max="230" step="1" value="0" />
+                  <span class="sf-unit">bpm</span>
+                </div>
+              </label>
+            </div>
+          </div>
           <div id="globalShift" class="settings-section">
             <div class="settings-section-head">
               <span class="micro-label" data-i18n="secGlobalShift">Shift with the game in front</span>
@@ -734,6 +764,7 @@
     </div>
   </div>
 
+  <script src="./zones.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

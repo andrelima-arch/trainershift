@@ -71,6 +71,16 @@ pub fn router(state: WebState) -> Router {
         .route("/api/shift", post(api_shift))
         .route("/api/gear", post(api_set_gear))
         .route("/api/global-shift", post(api_global_shift))
+        .route("/api/zones", post(api_zones))
+        .route(
+            "/zones.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "application/javascript; charset=utf-8")],
+                    include_str!("../web/zones.js"),
+                )
+            }),
+        )
         .route(
             "/api/signal",
             get(|| async { Json(crate::signal::snapshot()) }),
@@ -370,6 +380,18 @@ async fn api_shift(
     Json(req): Json<ShiftReq>,
 ) -> impl IntoResponse {
     Json(state.bridge.shift_manual(req.delta).await)
+}
+
+#[derive(Deserialize)]
+struct ZonesReq {
+    #[serde(default)]
+    ftp_w: u16,
+    #[serde(default)]
+    max_hr_bpm: u8,
+}
+
+async fn api_zones(State(state): State<WebState>, Json(req): Json<ZonesReq>) -> impl IntoResponse {
+    Json(state.bridge.set_zones(req.ftp_w, req.max_hr_bpm).await)
 }
 
 async fn api_global_shift(

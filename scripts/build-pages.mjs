@@ -71,6 +71,7 @@ ensureDir(path.join(OUT, "demo"));
 fs.writeFileSync(path.join(OUT, "demo", "index.html"), demoIndexHtml, "utf8");
 copyFile(path.join(ROOT, "web", "styles.css"), path.join(OUT, "demo", "styles.css"));
 copyFile(path.join(ROOT, "web", "app.js"), path.join(OUT, "demo", "app.js"));
+copyFile(path.join(ROOT, "web", "zones.js"), path.join(OUT, "demo", "zones.js"));
 copyFile(path.join(ROOT, "site", "demo", "demo.css"), path.join(OUT, "demo", "demo.css"));
 copyFile(path.join(ROOT, "site", "demo", "demo-sim.js"), path.join(OUT, "demo", "demo-sim.js"));
 copyFile(path.join(ROOT, "site", "favicon.svg"), path.join(OUT, "demo", "favicon.svg"));

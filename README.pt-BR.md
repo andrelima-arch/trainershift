@@ -75,6 +75,7 @@ O ZwiftANT lê seu rolo ANT+ FE-C (e cinta ANT+ HRM opcional no Canal 1) via USB
 <summary><strong>Configurações, logs automáticos e modos avançados</strong></summary>
 
 - **Pasta portátil:** `zwift-ant.json` e `logs/` ficam salvos na mesma pasta do `zwift-ant.exe`.
+- **Zonas de treino (Configurações):** informe o FTP e a FC máxima para colorir a potência (as seis zonas do Zwift, pela média de 3 s para não piscar) e a frequência cardíaca (cinco zonas) no HUD e no cockpit, com um selo Z1–Z6. 0 desliga. Se o log do Zwift tiver o seu FTP, as Configurações oferecem usá-lo.
 - **Saúde do sinal (aba Logs):** perda de pacotes ANT+ e taxa recebida do rolo e da cinta cardíaca nos últimos 30 s, quanto o rolo demora para confirmar comandos (e trocas de marcha ou inclinação) e quantas vezes os filtros de potência atuaram (0 W isolado segurado, potência recuperada pela energia acumulada, buffer congelado zerado). O cartão Dispositivos mostra a mesma qualidade num selo.
 - **Log automático por abertura:** cada execução grava automaticamente `logs/treino_AAAAMMDD_HHMMSS.jsonl` (atalho `L` para parar ou iniciar novo arquivo).
 - **Configurações (⚙️ ou `,`):**
