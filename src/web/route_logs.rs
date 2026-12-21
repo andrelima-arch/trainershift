@@ -19,16 +19,20 @@ use std::{
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub(super) enum Event {
-    /// `RouteComputer route-set`, logged when a route is chosen, before the lead-in.
+    /// `RouteComputer route-set` (with hash and world) or `Changing Route. {previous: A,
+    /// new: B}` (name only; a drop-in onto another rider logs only this one).
     Route {
         time: u32,
         name: String,
-        hash: u32,
-        world: u16,
+        hash: Option<u32>,
+        world: Option<u16>,
         /// Metres, from the following `Route stats` line.
         length: Option<f64>,
         lead: Option<f64>,
         ascent: Option<f64>,
+        /// Chosen before the first checkpoint of the ride, so a lead-in follows.
+        /// Otherwise the rider changed route mid-ride and is heading to it.
+        start: bool,
     },
     /// Checkpoint 1 is the start line after the lead-in; the last one is the finish.
     Checkpoint {
@@ -38,7 +42,12 @@ pub(super) enum Event {
         name: String,
         lap: u32,
     },
-    /// `Ending Ride.` or `Changing Route.`
+    /// `DROP IN LateJoin. Decision 7, checkpoint index 41, lapCount 0`: teleported
+    /// next to another rider; the next checkpoint follows `index`.
+    Join { time: u32, index: u32, lap: u32 },
+    /// The route was switched off (U-turn or manual), or `Changing Route` to nothing.
+    Off { time: u32 },
+    /// `Ending Ride.`
     End { time: u32 },
 }
 
@@ -93,14 +102,47 @@ fn event(line: &str) -> Option<Event> {
         return Some(Event::Route {
             time,
             name: route_name(name)?,
-            hash: hash.parse().ok()?,
-            world: world.parse().ok()?,
+            hash: Some(hash.parse().ok()?),
+            world: Some(world.parse().ok()?),
             length: None,
             lead: None,
             ascent: None,
+            start: true,
         });
     }
-    if rest.contains("[GameState] Ending Ride.") || rest.contains("[GameState] Changing Route.") {
+    if let Some((_, text)) = rest.split_once("[GameState] Changing Route. {") {
+        let (_, new) = text.rsplit_once("new:")?;
+        let new = new.trim().strip_suffix('}')?;
+        if new.trim().is_empty() {
+            return Some(Event::Off { time });
+        }
+        return Some(Event::Route {
+            time,
+            name: route_name(new)?,
+            hash: None,
+            world: None,
+            length: None,
+            lead: None,
+            ascent: None,
+            start: true,
+        });
+    }
+    if let Some((_, text)) = rest.split_once("[Teleport] ----DROP IN LateJoin.") {
+        let (_, text) = text.split_once("checkpoint index ")?;
+        let (index, lap) = text.split_once(", lapCount ")?;
+        let lap: u32 = lap.trim().parse().ok()?;
+        return Some(Event::Join {
+            time,
+            index: index.trim().parse().ok()?,
+            lap: lap.checked_add(1).filter(|l| *l <= 10_000)?,
+        });
+    }
+    if rest.contains("[Route] Setting Status Flag: MANUALLY_TURNED_OFF")
+        || rest.contains("[Route] Setting Status Flag: TURNED_OFF")
+    {
+        return Some(Event::Off { time });
+    }
+    if rest.contains("[GameState] Ending Ride.") {
         return Some(Event::End { time });
     }
     None
@@ -138,6 +180,8 @@ struct Parser {
     route: Option<String>,
     lap: u32,
     last_index: u32,
+    /// No checkpoint or drop-in since `Starting Ride.` (or since the log began).
+    riding: bool,
 }
 
 const MAX_EVENTS: usize = 20_000;
@@ -161,15 +205,52 @@ impl Parser {
             }
             return;
         }
+        if line.contains("[GameState] Starting Ride.") {
+            self.riding = false;
+            return;
+        }
         let Some(mut event) = event(line) else { return };
         match &mut event {
-            Event::Route { name, .. } => {
+            Event::Route {
+                name,
+                hash,
+                world,
+                length,
+                lead,
+                ascent,
+                start,
+                ..
+            } => {
+                *start = !self.riding;
+                // `Changing Route` to the same route keeps what route-set told us.
+                if hash.is_none()
+                    && let Some(Event::Route {
+                        hash: h,
+                        world: w,
+                        length: l,
+                        lead: p,
+                        ascent: a,
+                        ..
+                    }) = self.events.iter().rev().find(
+                        |e| matches!(e, Event::Route { name: n, hash: Some(_), .. } if n == name),
+                    )
+                {
+                    (*hash, *world, *length, *lead, *ascent) = (*h, *w, *l, *p, *a);
+                }
+                if self.route.as_deref() != Some(name.as_str()) || *start {
+                    (self.lap, self.last_index) = (1, 0);
+                }
                 self.route = Some(name.clone());
-                (self.lap, self.last_index) = (1, 0);
             }
+            Event::Join { index, lap, .. } => {
+                self.riding = true;
+                (self.lap, self.last_index) = (*lap, *index);
+            }
+            Event::Off { .. } => {}
             Event::Checkpoint {
                 name, index, lap, ..
             } => {
+                self.riding = true;
                 if self.route.as_deref() != Some(name.as_str()) {
                     self.route = Some(name.clone());
                     (self.lap, self.last_index) = (1, 0);
@@ -181,6 +262,7 @@ impl Parser {
             }
             Event::End { .. } => {
                 self.route = None;
+                self.riding = false;
                 (self.lap, self.last_index) = (1, 0);
             }
         }
@@ -199,24 +281,38 @@ impl Parser {
         // Zwift ends lines with "\r\r\n"; `lines()` only removes one "\r".
         for line in String::from_utf8_lossy(&complete).lines() {
             let line = line.trim_end_matches('\r');
-            if line.contains("[Route]") || line.contains("[GameState]") {
+            if line.contains("[Route]")
+                || line.contains("[GameState]")
+                || line.contains("DROP IN LateJoin")
+            {
                 self.line(line);
             }
         }
     }
 
     /// The live view only needs the current route and its recent checkpoints.
+    /// The live view only needs the current route, its state changes and its
+    /// most recent checkpoints.
     fn live(&self) -> Vec<Event> {
-        let (head, rest) = match self
+        let start = self
             .events
             .iter()
-            .rposition(|e| !matches!(e, Event::Checkpoint { .. }))
-        {
-            Some(i) => (Some(&self.events[i]), &self.events[i + 1..]),
-            None => (None, &self.events[..]),
-        };
-        head.into_iter()
-            .chain(&rest[rest.len().saturating_sub(LIVE_EVENTS)..])
+            .rposition(|e| matches!(e, Event::Route { .. } | Event::End { .. }))
+            .unwrap_or(0);
+        let tail = &self.events[start..];
+        let checkpoints = tail
+            .iter()
+            .filter(|e| matches!(e, Event::Checkpoint { .. }))
+            .count();
+        let mut skip = checkpoints.saturating_sub(LIVE_EVENTS);
+        tail.iter()
+            .filter(|e| {
+                if matches!(e, Event::Checkpoint { .. }) && skip > 0 {
+                    skip -= 1;
+                    return false;
+                }
+                true
+            })
             .cloned()
             .collect()
     }
@@ -360,11 +456,12 @@ fn parses_route_selection_stats_and_ride_end() {
         Some(Event::Route {
             time: 67451,
             name: "Sprinter's Playground".into(),
-            hash: 3356878261,
-            world: 9,
+            hash: Some(3356878261),
+            world: Some(9),
             length: None,
             lead: None,
             ascent: None,
+            start: true,
         })
     );
     assert!(event(&set.replace("3356878261", "-1")).is_none());
@@ -384,6 +481,115 @@ fn parses_route_selection_stats_and_ride_end() {
         Some(Event::End { time: 72600 })
     );
     assert!(event("[20:10:00] INFO LEVEL: [GameState] Starting Ride.").is_none());
+}
+
+#[test]
+fn parses_route_changes_drop_ins_and_route_switched_off() {
+    let change = "[19:11:14] INFO LEVEL: [GameState] Changing Route. {previous:   Tair Dringfa Fechan, new:   Tair Dringfa Fechan}";
+    assert!(matches!(
+        event(change),
+        Some(Event::Route { name, hash: None, .. }) if name == "Tair Dringfa Fechan"
+    ));
+    assert_eq!(
+        event(
+            "[20:58:21] INFO LEVEL: [GameState] Changing Route. {previous: Pacific Pursuit, new: }"
+        ),
+        Some(Event::Off { time: 75501 })
+    );
+    assert!(event("[1:00:00] [GameState] Changing Route. {previous: A, new: B").is_none());
+    assert_eq!(
+        event(
+            "[19:11:14] INFO LEVEL: [Teleport] ----DROP IN LateJoin. Decision 7, checkpoint index 41, lapCount 0"
+        ),
+        Some(Event::Join {
+            time: 69074,
+            index: 41,
+            lap: 1
+        })
+    );
+    assert!(
+        event(
+            "[19:11:14] [Teleport] ----DROP IN LateJoin. Decision 7, checkpoint index x, lapCount 0"
+        )
+        .is_none()
+    );
+    for flag in ["MANUALLY_TURNED_OFF", "TURNED_OFF"] {
+        assert_eq!(
+            event(&format!(
+                "[20:58:08] INFO LEVEL: [Route] Setting Status Flag: {flag}"
+            )),
+            Some(Event::Off { time: 75488 })
+        );
+    }
+    assert!(event("[20:58:08] INFO LEVEL: [Route] Setting Status Flag: U_TURNED").is_none());
+    assert!(event("[20:58:08] INFO LEVEL: [Route] Setting Status Flag: JOINED_PLAYER").is_none());
+}
+
+#[test]
+fn a_drop_in_keeps_the_route_and_a_mid_ride_change_is_not_a_lead_in() {
+    // Sequence seen in a real log: route chosen at the start, then a drop-in
+    // onto another rider logs only `Changing Route` and resumes at checkpoint 42.
+    let log = "[19:10:52] INFO LEVEL: [GameState] Starting Ride. {rideId: x}\r\r
+[19:11:13] INFO LEVEL: [GameState] Changing Route. {previous:   T, new:   T}\r\r
+[19:11:13] INFO LEVEL: [Route] RouteComputer route-set routeHash=2062126722 worldId=1 route=  T\r\r
+[19:11:13] INFO LEVEL: [Route] Route stats: 3111535.250000cm long with 94938.398438cm leadin and 37190.000000cm ascent\r\r
+[19:11:14] INFO LEVEL: [Teleport] ----DROP IN LateJoin. Decision 7, checkpoint index 41, lapCount 0\r\r
+[19:11:14] INFO LEVEL: [Route] Setting Status Flag: JOINED_PLAYER\r\r
+[19:11:14] INFO LEVEL: [GameState] Changing Route. {previous:   T, new:   T}\r\r
+[19:11:24] [Route] Hit checkpoint 42 out of 285 on route: \"  T\"\r\r
+[19:30:00] INFO LEVEL: [GameState] Changing Route. {previous:   T, new:   Other}\r\r
+[19:30:30] [Route] Hit checkpoint 7 out of 50 on route: \"Other\"\r\r
+";
+    let mut p = Parser::default();
+    p.feed(log.as_bytes());
+    let routes: Vec<_> = p
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Route {
+                name,
+                hash,
+                length,
+                start,
+                ..
+            } => Some((name.as_str(), *hash, length.is_some(), *start)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        routes,
+        [
+            ("T", None, false, true),
+            ("T", Some(2062126722), true, true),
+            // The drop-in inherits hash and stats; it is mid-ride.
+            ("T", Some(2062126722), true, false),
+            ("Other", None, false, false),
+        ]
+    );
+    assert!(matches!(
+        p.events
+            .iter()
+            .find(|e| matches!(e, Event::Checkpoint { index: 42, .. })),
+        Some(Event::Checkpoint { lap: 1, .. })
+    ));
+    // The live view starts at the latest route and keeps its checkpoints.
+    let live = p.live();
+    assert!(matches!(&live[0], Event::Route { name, .. } if name == "Other"));
+    assert!(matches!(
+        live.last(),
+        Some(Event::Checkpoint { index: 7, .. })
+    ));
+    // U-turn: the route is switched off, then a new ride starts fresh.
+    p.feed(b"[19:40:00] INFO LEVEL: [Route] Setting Status Flag: MANUALLY_TURNED_OFF\n[19:45:00] INFO LEVEL: [GameState] Ending Ride.\n[19:50:00] INFO LEVEL: [GameState] Starting Ride.\n[19:50:01] INFO LEVEL: [Route] RouteComputer route-set routeHash=1 worldId=1 route=New\n");
+    assert!(matches!(
+        p.events.last(),
+        Some(Event::Route { start: true, .. })
+    ));
+    assert!(
+        p.events
+            .iter()
+            .any(|e| matches!(e, Event::Off { time: 70800 }))
+    );
 }
 
 #[test]
@@ -535,5 +741,3 @@ fn follows_the_most_recently_written_zwift_log_directory() {
     assert_eq!(newest(Vec::new()), None);
     let _ = std::fs::remove_dir_all(root);
 }
-
-

@@ -39,6 +39,35 @@ test("a route is recognised when chosen, before any checkpoint, and cleared when
   assert.equal(locate([cp(1, 5, "Old"), route(2, "New")], 3).phase, "leadin");
 });
 
+test("drop-ins, mid-ride route changes, switched-off routes and foreign checkpoints", () => {
+  // Real order: route-set at the start, DROP IN LateJoin, then Changing Route only.
+  const drop = [
+    route(13, "T", { start: true }),
+    { kind: "join", time: 14, index: 41, lap: 1 },
+    route(14, "T", { start: false }),
+    { ...cp(24, 42, "T", 1, 285) },
+  ];
+  const joining = locate(drop, 15);
+  assert.equal(joining.phase, "joining");
+  assert.equal(joining.name, "T");
+  assert.equal(locate(drop, 24).phase, "route");
+  assert.equal(locate(drop, 24).progress, 41 / 284);
+  // A route chosen mid-ride is not a lead-in.
+  const change = [cp(1, 5, "A"), route(10, "B", { start: false })];
+  assert.equal(locate(change, 11).phase, "approach");
+  assert.equal(locate([route(10, "B", { start: true })], 11).phase, "leadin");
+  // U-turn switches the route off at once; a later checkpoint resumes it.
+  const off = [route(0), cp(10, 3), { kind: "off", time: 20 }];
+  assert.equal(locate(off, 21).phase, "off");
+  assert.equal(locate(off, 21).name, "A");
+  assert.equal(locate([...off, cp(30, 4)], 31).phase, "route");
+  // Checkpoints from another route with no route change logged are followed.
+  const foreign = locate([route(0, "A"), cp(10, 3, "B"), cp(20, 4, "B")], 21);
+  assert.equal(foreign.name, "B");
+  assert.equal(foreign.hash, null);
+  assert.equal(foreign.progress, 0.3 + 0.1 / 10);
+});
+
 test("a known route survives a stop; unknown stale checkpoints expire; midnight is crossed", () => {
   const known = [route(0), cp(10, 3), cp(20, 4)];
   const stopped = locate(known, 500);
@@ -246,6 +275,16 @@ test("panels show named climbs, Zwift totals for uncatalogued routes and the lea
     send({ ...fixFor("Hilltop Hustle", 0), phase: "leadin", leadLeft: 1500, stats: { length: 13633.9, lead: 2205.2 } });
     assert.equal(dom.footer.textContent, "Lead-in até a largada · 1,50 km");
     assert.equal(dom.article.children.length, 0);
+
+    for (const [phase, text] of [
+      ["approach", "A caminho da rota"],
+      ["joining", "Entrando junto de outro ciclista"],
+      ["off", "Rota desligada · fora do percurso"],
+    ]) {
+      send({ ...fixFor(name, 0), phase, stats: { length: 1, lead: 500 } });
+      assert.equal(dom.footer.textContent, text);
+      assert.equal(dom.article.children.length, 0);
+    }
 
     send(fixFor(name, progress, { stale: true, lap: 3 }));
     assert.equal(dom.footer.textContent, "Sem checkpoint recente");
