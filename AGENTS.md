@@ -14,6 +14,10 @@ Este arquivo define os padrões obrigatórios do repositório. Todo agente de IA
    - Validar tudo localmente antes do push (ver seção 3).
    - Abrir o PR contra `main`, acompanhar todos os checks de CI até ficarem verdes e **realizar o merge** assim que os checks passarem (salvo se o usuário pedir explicitamente para pausar em revisão ou houver bloqueio real).
    - Após o merge, **sempre atualizar a `main` local** (`git pull --ff-only origin main` no checkout principal) para evitar arquivos ou binários locais desatualizados.
+   - Logo em seguida, **sempre gerar o arquivo local** rodando `.\scripts\build-release.ps1` no checkout principal atualizado, para que `dist\zwift-ant.exe` (e `dist\portable\`) reflitam exatamente a `main` mergeada. Vale para todo merge, não só para releases.
+     - O script preserva os dados do usuário em `dist\` e `dist\portable\` (`zwift-ant.json` e `logs\`); nunca apagar essas pastas manualmente.
+     - Se o `zwift-ant.exe` de `dist\` estiver aberto, o build falha ao limpar a pasta: avisar o usuário para fechar o app (nunca encerrar o processo dele sem pedir) e rodar o build de novo.
+     - Informar no fim da tarefa o caminho e o horário do `dist\zwift-ant.exe` gerado.
    - Nunca abandonar um PR aberto sem concluir o merge e a sincronização da `main`.
 
 ---
@@ -37,6 +41,8 @@ Os scripts em `scripts/` são a **única fonte de verdade** tanto para builds lo
   - `dist/portable/` (`zwift-ant.exe`, `zwift-ant.example.json`, `LICENSE`)
   - `dist/zwift-ant-vX.Y.Z-windows-x64.zip`
   - `dist/SHA256SUMS.txt`
+
+  Configurações e logs do usuário (`zwift-ant.json` e `logs/`) em `dist/` e `dist/portable/` são mantidos entre builds e nunca entram no `.zip`.
 
 - **Sequência completa de Deploy (GitHub Pages + GitHub Release + artefato local):**
   1. Rodar `.\scripts\prepare-release.ps1 -Version X.Y.Z` na branch do PR.
