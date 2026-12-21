@@ -17,7 +17,7 @@ Use **Zwift's 24 native virtual gears** on any **ANT+ FE-C smart trainer** on Wi
 - **Windows 10 / 11 (64-bit)** running Zwift on the same PC
 - **ANT+ USB dongle** (`USB Stick 2` or `USB-m`, works with official `libusb0` or WinUSB/Zadig)
 - **Any ANT+ FE-C smart trainer** (+ optional ANT+ Heart Rate Monitor)
-- **Zwift Play / Zwift Click** (optional — you can also shift with keyboard arrows or on-screen buttons)
+- **Zwift Play / Zwift Click** (optional — you can also shift with the keyboard, a remote, a gamepad or on-screen buttons)
 
 > **Scope:** Simulation + 24 Virtual Gears for ANT+ FE-C trainers. ERG mode (structured watts) and Bluetooth-only trainers are not supported.
 
@@ -80,6 +80,7 @@ ZwiftANT reads your ANT+ FE-C trainer (and optional ANT+ HRM on Channel 1) over 
   - `min_grade_pct` / `max_grade_pct` (applied live; default `-10%` to `+16%`)
   - `preferred_ant_device_id` / `preferred_hrm_device_id` (`0` = auto; applies on restart)
   - `advertised_name` (default `"KICKR CORE 0001"`; applies on restart)
+  - `global_shift` (applied live): shift gears while Zwift or MyWhoosh is in front. `]` / `[` by default, or any key you press in Settings (a page-turner or media remote works too), and RB / LB on an Xbox-compatible (XInput) gamepad. The shift keys are kept from the game only when they change gear; elsewhere they type normally. Gamepad buttons still reach the game.
   - See [`zwift-ant.example.json`](zwift-ant.example.json) for all fields.
 - **Run modes:**
   ```powershell

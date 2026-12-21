@@ -79,6 +79,76 @@ pub enum ControlMode {
     BasicResistance,
 }
 
+/// Botão de gamepad XInput usado na troca de marcha global.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PadButton {
+    Lb,
+    Rb,
+    Lt,
+    Rt,
+    DpadUp,
+    DpadDown,
+    DpadLeft,
+    DpadRight,
+    A,
+    B,
+    X,
+    Y,
+}
+
+/// Tecla `]` (VK_OEM_6) — sobe marcha.
+pub const DEFAULT_SHIFT_UP_KEY: u16 = 0xDD;
+/// Tecla `[` (VK_OEM_4) — desce marcha.
+pub const DEFAULT_SHIFT_DOWN_KEY: u16 = 0xDB;
+
+/// Troca de marcha por teclado e gamepad mesmo com o jogo em primeiro plano.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct GlobalShiftConfig {
+    /// Lê as teclas de marcha em qualquer janela (sem precisar focar o ZwiftANT)
+    pub keyboard: bool,
+    /// Código de tecla virtual do Windows para subir marcha
+    pub up_key: u16,
+    /// Código de tecla virtual do Windows para descer marcha
+    pub down_key: u16,
+    /// Só troca (e só consome a tecla) quando o Zwift ou o MyWhoosh está em primeiro plano
+    pub game_only: bool,
+    /// Lê um gamepad XInput (Xbox e compatíveis)
+    pub gamepad: bool,
+    pub pad_up: PadButton,
+    pub pad_down: PadButton,
+}
+
+impl Default for GlobalShiftConfig {
+    fn default() -> Self {
+        Self {
+            keyboard: true,
+            up_key: DEFAULT_SHIFT_UP_KEY,
+            down_key: DEFAULT_SHIFT_DOWN_KEY,
+            game_only: true,
+            gamepad: true,
+            pad_up: PadButton::Rb,
+            pad_down: PadButton::Lb,
+        }
+    }
+}
+
+impl GlobalShiftConfig {
+    /// Teclas fora de 1..=254 ou iguais voltam ao padrão; botões iguais também.
+    pub fn sanitize(&mut self) {
+        let valid = |k: u16| (1..=254).contains(&k);
+        if !valid(self.up_key) || !valid(self.down_key) || self.up_key == self.down_key {
+            self.up_key = DEFAULT_SHIFT_UP_KEY;
+            self.down_key = DEFAULT_SHIFT_DOWN_KEY;
+        }
+        if self.pad_up == self.pad_down {
+            self.pad_up = PadButton::Rb;
+            self.pad_down = PadButton::Lb;
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     /// Plataforma / motor ativo (Zwift ou MyWhoosh)
@@ -129,6 +199,9 @@ pub struct AppConfig {
     /// Limite máximo de inclinação enviado ao rolo FE-C (%, padrão 16.0)
     #[serde(default = "default_max_grade_pct")]
     pub max_grade_pct: f64,
+    /// Troca de marcha global por teclado/gamepad
+    #[serde(default)]
+    pub global_shift: GlobalShiftConfig,
 }
 
 fn default_gear_factor() -> f64 {
@@ -215,6 +288,7 @@ impl Default for AppConfig {
             use_custom_weight: false,
             min_grade_pct: default_min_grade_pct(),
             max_grade_pct: default_max_grade_pct(),
+            global_shift: GlobalShiftConfig::default(),
         }
     }
 }
@@ -265,6 +339,7 @@ impl AppConfig {
         };
         self.advertised_name = sanitize_advertised_name(&self.advertised_name);
         self.mywhoosh_obc_name = sanitize_obc_name(&self.mywhoosh_obc_name);
+        self.global_shift.sanitize();
     }
 }
 
@@ -347,6 +422,49 @@ mod tests {
         assert!(cfg.mywhoosh_dircon_enabled);
         assert_eq!(cfg.mywhoosh_obc_name, "ZwiftANT Play");
         assert_eq!(cfg.gear_factor, 1.15);
+    }
+
+    #[test]
+    fn global_shift_defaults_and_rejects_invalid_or_clashing_bindings() {
+        let legacy: AppConfig = serde_json::from_str("{}").expect("empty json parses");
+        assert_eq!(legacy.global_shift, GlobalShiftConfig::default());
+
+        let partial: GlobalShiftConfig =
+            serde_json::from_str(r#"{"gamepad": false, "pad_up": "dpad_up"}"#).unwrap();
+        assert!(!partial.gamepad && partial.keyboard && partial.game_only);
+        assert_eq!(partial.pad_up, PadButton::DpadUp);
+        assert_eq!(partial.pad_down, PadButton::Lb);
+
+        for (up, down) in [(0, 0xDB), (0xDD, 255), (0x41, 0x41), (300, 0x41)] {
+            let mut g = GlobalShiftConfig {
+                up_key: up,
+                down_key: down,
+                ..GlobalShiftConfig::default()
+            };
+            g.sanitize();
+            assert_eq!(
+                (g.up_key, g.down_key),
+                (DEFAULT_SHIFT_UP_KEY, DEFAULT_SHIFT_DOWN_KEY)
+            );
+        }
+
+        let mut g = GlobalShiftConfig {
+            up_key: 0xAF,
+            down_key: 0xAE,
+            pad_up: PadButton::A,
+            pad_down: PadButton::A,
+            ..GlobalShiftConfig::default()
+        };
+        g.sanitize();
+        assert_eq!((g.up_key, g.down_key), (0xAF, 0xAE));
+        assert_eq!((g.pad_up, g.pad_down), (PadButton::Rb, PadButton::Lb));
+    }
+
+    #[test]
+    fn example_config_documents_the_global_shift_defaults() {
+        let example: AppConfig = serde_json::from_str(include_str!("../zwift-ant.example.json"))
+            .expect("example config parses");
+        assert_eq!(example.global_shift, GlobalShiftConfig::default());
     }
 
     #[test]

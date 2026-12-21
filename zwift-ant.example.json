@@ -10,5 +10,14 @@
   "bike_weight_kg": 9.0,
   "use_custom_weight": false,
   "min_grade_pct": -10.0,
-  "max_grade_pct": 16.0
+  "max_grade_pct": 16.0,
+  "global_shift": {
+    "keyboard": true,
+    "up_key": 221,
+    "down_key": 219,
+    "game_only": true,
+    "gamepad": true,
+    "pad_up": "rb",
+    "pad_down": "lb"
+  }
 }
