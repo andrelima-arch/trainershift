@@ -14,6 +14,7 @@
     left: ["Restante", "Remaining"],
     gain: ["Ganho acumulado", "Ascent"],
     ahead: ["Ganho restante", "Ascent left"],
+    total: ["Ganho da rota", "Route ascent"],
     grade: ["Inclinação local", "Local grade"],
     avg: ["Média", "Average"],
     max: ["Máxima", "Maximum"],
@@ -28,17 +29,21 @@
     title: ["Percurso · HUD", "Route · HUD"],
     live: ["Ao vivo", "Live"],
     replay: ["Reprodução", "Replay"],
-    waiting: ["Aguardando checkpoint", "Waiting for checkpoint"],
+    waiting: ["Aguardando rota no Zwift", "Waiting for a Zwift route"],
     missing: ["Rota sem perfil local", "No local route profile"],
     empty: ["Sem checkpoints recentes", "No recent checkpoints"],
-    estimated: ["Estimativa por volta", "Estimated per lap"],
+    estimated: ["Estimativa", "Estimated"],
+    modelled: ["Potência + checkpoints", "Power + checkpoints"],
     flat: ["Fora de subida", "Outside a climb"],
     active: ["Subida atual", "Current climb"],
+    lap: ["Volta", "Lap"],
+    leadin: ["Lead-in até a largada", "Lead-in to the start"],
+    stopped: ["Sem checkpoint recente", "No recent checkpoint"],
     source: ["Fonte de posição", "Position source"],
     settings: ["Opções", "Options"],
     hint: [
-      "Ative os painéis e abra o HUD. Posições e inclinações são estimadas.",
-      "Enable panels and show the HUD. Position and grades are estimated.",
+      "Ative os painéis e abra o HUD. A rota é reconhecida ao ser escolhida no Zwift; posição e inclinações são estimadas.",
+      "Enable panels and show the HUD. The route is recognised when chosen in Zwift; position and grades are estimated.",
     ],
   };
   const fields = {
@@ -67,7 +72,8 @@
     );
   }
 
-  function decode([length, encoded]) {
+  // Catalog entry: [length m, base64 int16 x/y/z*10 triplets, routeHash, [[from m, to m, "c"|"s", name]]].
+  function decode([length, encoded, id, marks = []]) {
     const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
     const view = new DataView(bytes.buffer);
     const points = Array.from({ length: bytes.length / 6 }, (_, i) => ({
@@ -75,12 +81,13 @@
       y: view.getInt16(i * 6 + 2, true),
       z: view.getInt16(i * 6 + 4, true) / 10,
     }));
-    return analyze(points, length);
+    return { ...analyze(points, length, marks), id };
   }
 
-  // Smooth elevation over ~75 m. A climb needs >=250 m, >=10 m gain and
-  // >=2% average. Bridge short flat spots, stop at a sustained crest.
-  function analyze(points, length) {
+  // Smooth elevation over ~75 m. Named KOMs from the catalog come first. Other
+  // climbs need >=250 m, >=10 m gain and >=2% average; short flat spots are
+  // bridged and a sustained crest ends them.
+  function analyze(points, length, marks = []) {
     const last = points.length - 1,
       step = length / last;
     const height = (i) => points[clamp(i, 0, last)].z;
@@ -88,7 +95,7 @@
     let start = null,
       peak = 0,
       gain = 0;
-    const climbs = [];
+    const found = [];
     for (let i = 0; i <= last; i++) {
       const a = Math.max(0, i - 2),
         b = Math.min(last, i + 2);
@@ -101,56 +108,201 @@
       if (i < last && (i - peak) * step < 125 && z[peak] - z[i] < 4) continue;
       const span = (peak - start) * step,
         rise = z[peak] - z[start];
-      if (span >= 250 && rise >= 10 && rise / span >= 0.02) {
-        climbs.push({
-          start,
-          end: peak,
-          length: span,
-          avg: (100 * rise) / span,
-          max: Math.max(...points.slice(start, peak + 1).map((p) => p.grade)),
-        });
-      }
+      if (span >= 250 && rise >= 10 && rise / span >= 0.02) found.push({ start, end: peak });
       start = null;
     }
+    const climb = ({ start, end, name }) => {
+      const span = (end - start) * step;
+      return {
+        start,
+        end,
+        name,
+        length: span,
+        avg: (100 * (z[end] - z[start])) / span,
+        max: Math.max(...points.slice(start, end + 1).map((p) => p.grade)),
+      };
+    };
+    const named = marks
+      .filter((m) => m[2] === "c")
+      .map(([from, to, , name]) => ({
+        start: clamp(Math.round(from / step), 0, last),
+        end: clamp(Math.round(to / step), 0, last),
+        name,
+      }))
+      .filter((c) => c.end > c.start && z[c.end] > z[c.start])
+      .map(climb);
+    const overlaps = (c) => named.some((n) => c.start < n.end && c.end > n.start);
+    const climbs = [...named, ...found.filter((c) => !overlaps(c)).map(climb)].sort((a, b) => a.start - b.start);
     return { points, length, step, climbs };
   }
 
-  function timeline(points) {
+  function timeline(events) {
     let offset = 0;
-    return points.map((p, i) => {
-      if (i && p.time < points[i - 1].time - 43200) offset += 86400;
+    return events.map((p, i) => {
+      if (i && p.time < events[i - 1].time - 43200) offset += 86400;
       return { ...p, time: p.time + offset };
     });
   }
 
-  function locate(points, time) {
-    const i = points.findLastIndex((p) => p.time <= time);
-    if (i < 0) return null;
-    const p = points[i],
-      prev = points[i - 1],
-      age = time - p.time;
-    if (age > 90 || !p.total || p.index > p.total) return null;
-    const dt =
-      prev && prev.name === p.name && prev.total === p.total && prev.index + 1 === p.index
-        ? p.time - prev.time
-        : 0;
-    const valid = dt >= 2 && dt <= 60;
+  // Checkpoint 1 is the start line after the lead-in and the last checkpoint is
+  // the finish, which is also checkpoint 1 of the next lap.
+  function locate(events, time) {
+    const seen = events.filter((e) => e.time <= time);
+    const lastEvent = seen.at(-1);
+    if (!lastEvent || lastEvent.kind === "end") return null;
+    const r = seen.findLastIndex((e) => e.kind === "route");
+    const route = r >= 0 ? seen[r] : null;
+    const checkpoints = seen.slice(r + 1).filter((e) => e.kind === "checkpoint" && (!route || e.name === route.name));
+    const p = checkpoints.at(-1);
+    const stats = route?.length ? { length: route.length, lead: route.lead, ascent: route.ascent } : null;
+    const base = { name: route?.name ?? p?.name, hash: route?.hash ?? null, stats };
+    if (!p) {
+      if (!route) return null;
+      return {
+        ...base,
+        phase: "leadin",
+        lap: 1,
+        index: 0,
+        total: 0,
+        progress: 0,
+        rate: 0,
+        stale: false,
+        since: time - route.time,
+      };
+    }
+    const age = time - p.time,
+      stale = age > 90;
+    if (stale && !route) return null;
+    const prev = checkpoints.at(-2);
+    const dt = prev && prev.lap === p.lap && prev.index + 1 === p.index ? p.time - prev.time : 0;
+    const valid = !stale && dt >= 2 && dt <= 60;
     const moving = valid && age < 2 * dt;
-    const fraction = valid ? Math.min(age / dt, 0.98) : 0;
+    const gaps = Math.max(1, p.total - 1);
+    const fraction = valid && p.index < p.total ? Math.min(age / dt, 0.98) : 0;
     return {
-      name: p.name,
-      progress: clamp((p.index + fraction) / p.total, 0, 1),
-      rate: moving ? 1 / (dt * p.total) : 0,
+      ...base,
+      phase: "route",
+      lap: p.lap ?? 1,
+      index: p.index,
+      total: p.total,
+      progress: clamp((p.index - 1 + fraction) / gaps, 0, 1),
+      rate: moving ? 1 / (dt * gaps) : 0,
+      stale,
+      since: age,
     };
   }
 
+  // Steady-state road speed (m/s) for a power, rider+bike mass and grade. The
+  // absolute value is only a shape: checkpoints calibrate it (draft, CdA, bike).
+  function speed(power, mass, grade) {
+    const theta = Math.atan(grade / 100);
+    const resist = 9.81 * mass * (0.004 * Math.cos(theta) + Math.sin(theta));
+    const f = (v) => 0.5 * 1.2 * 0.3 * v ** 3 + resist * v - 0.975 * Math.max(0, power);
+    let lo = 0.01,
+      hi = 30;
+    if (f(lo) >= 0) return 0;
+    for (let i = 0; i < 50; i++) {
+      const mid = (lo + hi) / 2;
+      if (f(mid) < 0) lo = mid;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  // Live refinement between checkpoints: integrate the power model, scaled by a
+  // factor learned from the real spacing of consecutive checkpoints, and never
+  // run past the next checkpoint before Zwift reports it.
+  function createTracker() {
+    let last = null,
+      model = 0,
+      k = 1,
+      power = null;
+    return function update(fix, ride, route, time) {
+      if (!fix) {
+        last = null;
+        return fix;
+      }
+      const id = `${fix.hash ?? fix.name}|${fix.phase}|${fix.lap}|${fix.index}`;
+      const dt = last ? clamp(time - last.time, 0, 2) : 0;
+      if (!last || id !== last.id) {
+        const consecutive =
+          last &&
+          last.phase === "route" &&
+          fix.phase === "route" &&
+          last.name === fix.name &&
+          fix.lap === last.lap &&
+          fix.index === last.index + 1;
+        const length = route?.length ?? fix.stats?.length;
+        if (consecutive && length && model > 20) k = clamp(0.7 * k + (0.3 * length) / (fix.total - 1) / model, 0.5, 2);
+        else if (!last || last.name !== fix.name) k = 1;
+        model = 0;
+      }
+      last = { id, time, name: fix.name, phase: fix.phase, lap: fix.lap, index: fix.index, total: fix.total };
+      const watts = Number(ride?.power);
+      if (!Number.isFinite(watts) || !(ride?.mass > 0)) return fix;
+      power = power === null ? watts : power + (watts - power) * Math.min(1, dt / 5);
+      const out = { ...fix, k, power };
+      if (fix.phase === "leadin") {
+        model += speed(watts, ride.mass, 0) * dt;
+        if (fix.stats?.lead) out.leadLeft = Math.max(0, fix.stats.lead - k * model);
+        return out;
+      }
+      const length = route?.length ?? fix.stats?.length;
+      if (!length || fix.stale || fix.total < 2) return out;
+      const spacing = length / (fix.total - 1),
+        start = (fix.index - 1) * spacing;
+      const grade = route
+        ? route.points[clamp(Math.round((start + k * model) / route.step), 0, route.points.length - 1)].grade
+        : 0;
+      const v = speed(watts, ride.mass, grade);
+      model += v * dt;
+      if (fix.index >= fix.total) return out;
+      out.progress = clamp((start + Math.min(k * model, 0.98 * spacing)) / length, 0, 1);
+      out.rate = (k * v) / length;
+      out.modelled = true;
+      return out;
+    };
+  }
+
+  // Seconds to cover route points [from, to] at a steady power, or null.
+  function climbTime(route, from, to, fix) {
+    if (!(fix?.power > 0) || !(fix.mass > 0)) return null;
+    let t = 0;
+    for (let i = Math.max(from, 0); i < to; i++) {
+      const v = (fix.k ?? 1) * speed(fix.power, fix.mass, route.points[i].grade);
+      if (v < 0.5) return null;
+      t += route.step / v;
+    }
+    return Math.round(t);
+  }
+
   if (typeof module !== "undefined") {
-    module.exports = { analyze, decode, timeline, locate };
+    module.exports = { analyze, decode, timeline, locate, speed, createTracker, climbTime };
     return;
   }
 
+  let catalogPromise;
+  const decoded = new Map();
+  function catalog() {
+    catalogPromise ??= fetch("/routes.json")
+      .then((r) => r.json())
+      .then((data) => {
+        const byHash = new Map(Object.entries(data).map(([name, entry]) => [entry[2], name]));
+        return { data, byHash };
+      });
+    return catalogPromise;
+  }
+  // Zwift's routeHash is the catalog id; the name is the fallback.
+  function routeFor(cat, fix) {
+    const name =
+      (fix.hash != null && cat.byHash.get(fix.hash)) || (Object.hasOwn(cat.data, fix.name) ? fix.name : null);
+    if (!name) return null;
+    if (!decoded.has(name)) decoded.set(name, decode(cat.data[name]));
+    return decoded.get(name);
+  }
+
   const channel = new BroadcastChannel("zwiftant-route");
-  if (window.zwiftAntDesktop) {
+  if (window.zwiftAntDesktop && document.getElementById("hudSettings")) {
     const host = document.createElement("div");
     host.className = "settings-section";
     document.getElementById("hudSettings").after(host);
@@ -207,7 +359,16 @@
     });
     settings();
 
+    // Live rider data for the power model. Replay never feeds the bridge or uses it.
+    function rider() {
+      const s = window.zwiftAntState,
+        t = s?.telemetry;
+      if (!s?.devices?.trainer_connected || !t) return null;
+      return { power: t.power_watts, mass: (t.rider_weight_kg || 75) + (t.bike_weight_kg || 8) };
+    }
+
     // One polling loop shared by every visible window. Replay never feeds the bridge.
+    const track = createTracker();
     window.updateRouteHud = () => {
       clearTimeout(timer);
       const token = ++generation;
@@ -218,7 +379,7 @@
           if (slot && !replay) {
             const log = await (await fetch("/api/route-log/" + slot, { cache: "no-store" })).json();
             if (token !== generation) return;
-            replay = timeline(log.points);
+            replay = timeline(log.events);
             started = performance.now();
           }
           if (slot && replay.length) {
@@ -227,17 +388,22 @@
           } else if (!slot) {
             const log = await (await fetch("/api/route-log/0", { cache: "no-store" })).json();
             const now = new Date(),
-              list = timeline(log.points);
-            let time = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+              list = timeline(log.events);
+            let time = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds() + now.getMilliseconds() / 1000;
             while (list.length && time < list.at(-1).time - 43200) time += 86400;
             if (Math.abs(now.getTime() / 1000 - log.modified) < 120) fix = locate(list, time);
+            const ride = rider();
+            const route = fix && ride ? routeFor(await catalog(), fix) : null;
+            if (token !== generation) return;
+            fix = track(fix, ride, route, performance.now() / 1000);
+            if (fix && ride) fix.mass = ride.mass;
           }
         } catch {
           /* A missing or rotated log clears the previous estimate. */
         }
         if (token !== generation) return;
         channel.postMessage({ fix, slot });
-        timer = setTimeout(tick, slot ? 250 : 1000);
+        timer = setTimeout(tick, slot ? 250 : 500);
       }
       tick();
     };
@@ -250,7 +416,7 @@
   const $ = (selector) => document.querySelector(selector);
   const main = $("main"),
     canvas = $("canvas");
-  let catalog, route, current, fix, slot, locked, lastFit;
+  let cat, route, fix, slot, locked, lastFit;
   function resize() {
     const size = main.getBoundingClientRect();
     const message = JSON.stringify({
@@ -269,9 +435,8 @@
     }
   };
 
-  const color = (g) =>
-    g < 0 ? "#4ab7ff" : g < 3 ? "#44e5c1" : g < 6 ? "#ffdb65" : g < 9 ? "#ff9348" : "#ff586e";
-  function draw(points, index, zoom) {
+  const color = (g) => (g < 0 ? "#4ab7ff" : g < 3 ? "#44e5c1" : g < 6 ? "#ffdb65" : g < 9 ? "#ff9348" : "#ff586e");
+  function draw(points, index, zoom, climbs = []) {
     const w = 560,
       h = id === "map" ? 316 : 156,
       pad = 18;
@@ -318,6 +483,16 @@
       ctx.stroke();
       ctx.fill();
     } else {
+      // Named climbs: a light band and their name above the profile.
+      ctx.font = "600 17px Segoe UI";
+      for (const c of climbs) {
+        ctx.fillStyle = "#ffffff14";
+        ctx.fillRect(x(c.start), 0, x(c.end) - x(c.start), h);
+        if (c.name) {
+          ctx.fillStyle = "#ffffffb0";
+          ctx.fillText(c.name, clamp(x(c.start) + 3, 2, w - ctx.measureText(c.name).width - 2), 16);
+        }
+      }
       for (let i = 1; i < points.length; i++) {
         ctx.fillStyle = color(points[i].grade);
         ctx.globalAlpha = i < index ? 0.42 : 0.9;
@@ -351,67 +526,95 @@
     }
     main.style.zoom = o.size / 100;
     main.style.setProperty("--opacity", o.opacity + "%");
-    $("header span").textContent = tr(id);
-    $("small").textContent = slot ? tr("replay") + " · 10×" : tr("estimated");
-    $("h1").textContent = fix?.name || tr(slot ? "empty" : "waiting");
-    $("article").replaceChildren();
-    canvas.hidden = true;
-    $("footer").textContent = "";
-    if (fix && catalog && current !== fix.name) {
-      current = fix.name;
-      route = Object.hasOwn(catalog, current) ? decode(catalog[current]) : null;
-    }
-    if (!fix || !catalog || !route) {
-      if (fix && catalog) $("footer").textContent = tr("missing");
-      resize();
-      return;
-    }
-    const { points, length, step, climbs } = route;
-    const distance = length * fix.progress,
-      index = Math.round(distance / step),
-      p = points[index];
-    const active = climbs.find((c) => distance >= c.start * step && distance < c.end * step);
-    const next = climbs.find((c) => c.start * step > distance);
     const num = (x, d) => x.toFixed(d).replace(".", pt() ? "," : ".");
     const meters = (x) => Math.round(x) + " m";
     const km = (x) => (x < 1000 ? meters(x) : num(x / 1000, 2) + " km");
     const pct = (x) => num(x, 1) + "%";
+    const clock = (s) => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+    $("header span").textContent = tr(id);
+    $("small").textContent = slot
+      ? tr("replay") + " · 10×"
+      : [fix?.lap > 1 ? `${tr("lap")} ${fix.lap}` : "", tr(fix?.modelled ? "modelled" : "estimated")]
+          .filter(Boolean)
+          .join(" · ");
+    $("h1").textContent = fix?.name || tr(slot ? "empty" : "waiting");
+    $("article").replaceChildren();
+    canvas.hidden = true;
+    $("footer").textContent = "";
+    route = fix && cat ? routeFor(cat, fix) : null;
+    const cells = (values) => {
+      for (const f of fields[id]) {
+        if (o[f] === false || values[f] === undefined) continue;
+        const cell = document.createElement("div"),
+          value = document.createElement("b");
+        cell.textContent = tr(f);
+        value.textContent = values[f];
+        if (f === "grade" && values.gradeColor !== undefined) value.style.color = color(values.gradeColor);
+        cell.append(value);
+        $("article").append(cell);
+      }
+    };
+    if (!fix) return resize();
+    if (fix.phase === "leadin") {
+      const lead = fix.leadLeft ?? fix.stats?.lead;
+      $("footer").textContent = tr("leadin") + (lead ? " · " + km(lead) : "");
+      return resize();
+    }
+    if (fix.stale) $("footer").textContent = tr("stopped");
+    if (!route) {
+      // Not in the offline catalog: Zwift's own route stats still give totals.
+      const length = fix.stats?.length;
+      if (length) {
+        const distance = length * fix.progress;
+        cells({ done: km(distance), left: km(length - distance), gain: undefined, ahead: undefined });
+        if (id === "profile" && fix.stats.ascent != null) {
+          const cell = document.createElement("div"),
+            value = document.createElement("b");
+          cell.textContent = tr("total");
+          value.textContent = meters(fix.stats.ascent);
+          cell.append(value);
+          $("article").append(cell);
+        }
+      }
+      if (cat) $("footer").textContent = tr("missing");
+      return resize();
+    }
+    const { points, length, step, climbs } = route;
+    const distance = length * fix.progress,
+      index = clamp(Math.round(distance / step), 0, points.length - 1),
+      p = points[index];
+    const active = climbs.find((c) => distance >= c.start * step && distance < c.end * step);
+    const next = climbs.find((c) => c.start * step > distance);
     const values = {
       done: km(distance),
       left: km(length - distance),
       gain: meters(p.gain),
       ahead: meters(points.at(-1).gain - p.gain),
       grade: pct(p.grade),
-      next: next ? km(next.start * step - distance) : "—",
+      gradeColor: p.grade,
+      next: next ? (next.name ? next.name + " · " : "") + km(next.start * step - distance) : "—",
     };
     if (active) {
       const left = active.end * step - distance;
-      const seconds = fix.rate ? Math.round(left / (fix.rate * length)) : null;
+      const modelled = climbTime(route, index, active.end, fix);
+      const seconds = modelled ?? (fix.rate ? Math.round(left / (fix.rate * length)) : null);
       Object.assign(values, {
         avg: pct(active.avg),
         max: pct(active.max),
         length: km(active.length),
         summit: km(left),
         rise: meters(points[active.end].gain - p.gain),
-        eta: seconds === null ? "—" : Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0"),
+        eta: seconds === null ? "—" : clock(seconds),
       });
     }
-    if (id === "climb") $("footer").textContent = tr(active ? "active" : "flat");
+    if (id === "climb" && !fix.stale)
+      $("footer").textContent = active ? (active.name ? active.name : tr("active")) : tr("flat");
     if (o.graph !== false && (id !== "climb" || active)) {
       canvas.hidden = false;
       if (id === "climb") draw(points.slice(active.start, active.end + 1), index - active.start, 1);
-      else draw(points, index, o.zoom);
+      else draw(points, index, o.zoom, id === "profile" ? climbs.filter((c) => c.name) : []);
     }
-    for (const f of fields[id]) {
-      if (o[f] === false || values[f] === undefined) continue;
-      const cell = document.createElement("div"),
-        value = document.createElement("b");
-      cell.textContent = tr(f);
-      value.textContent = values[f];
-      if (f === "grade") value.style.color = color(p.grade);
-      cell.append(value);
-      $("article").append(cell);
-    }
+    cells(values);
     resize();
   }
   let expiry;
@@ -426,10 +629,8 @@
   };
   window.addEventListener("storage", render);
   render();
-  fetch("/routes.json")
-    .then((r) => r.json())
-    .then((data) => {
-      catalog = data;
-      render();
-    });
+  catalog().then((data) => {
+    cat = data;
+    render();
+  });
 })();

@@ -775,6 +775,7 @@ function renderPowerWave(history) {
 
 function render(state) {
   latestState = state;
+  window.zwiftAntState = state;
   if (state?.app_version) {
     maybeCheckForUpdates(state.app_version);
   }

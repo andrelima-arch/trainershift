@@ -6,6 +6,7 @@ const require = createRequire(import.meta.url);
 const pkg = "../target/route-tools/node_modules/zwift-data/";
 if (require(pkg + "package.json").version !== "2.2.1") throw Error("Unexpected zwift-data version");
 const streams = require(pkg + "lib/streams").routes;
+const segments = Object.fromEntries(require(pkg + "lib").segments.map((s) => [s.slug, s]));
 const catalog = {};
 for (const route of require(pkg + "lib").routes) {
   const stream = streams[route.slug];
@@ -36,7 +37,12 @@ for (const route of require(pkg + "lib").routes) {
     data.writeInt16LE(Math.round(y), n * 6 + 2);
     data.writeInt16LE(Math.round(z * 10), n * 6 + 4);
   }
-  catalog[route.name] = [length, data.toString("base64")];
+  // Named KOMs and sprints, in metres from the start line (after the lead-in).
+  const marks = (route.segmentsOnRoute ?? [])
+    .map(({ from, to, segment }) => [Math.round(from * 1000), Math.round(to * 1000), segments[segment]])
+    .filter(([from, to, s]) => s && (s.type === "climb" || s.type === "sprint") && from >= 0 && to > from && to <= length + 50)
+    .map(([from, to, s]) => [from, Math.min(to, length), s.type === "climb" ? "c" : "s", s.name]);
+  catalog[route.name] = [length, data.toString("base64"), route.id, marks];
 }
 writeFileSync("web/routes.json", JSON.stringify(catalog, null, 1) + "\n");
 copyFileSync(require.resolve(pkg + "LICENSE"), "web/zwift-data.LICENSE");
