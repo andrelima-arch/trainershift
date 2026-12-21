@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { test } from "node:test";
 import logic from "../web/routes.js";
-const { decode, analyze, timeline, locate, speed, createTracker, climbTime } = logic;
+const { decode, analyze, timeline, locate, speed, createTracker, climbTime, ahead, suggestGear, GEARS, WHEEL_M } = logic;
 const catalog = JSON.parse(readFileSync(new URL("../web/routes.json", import.meta.url)));
 const source = readFileSync(new URL("../web/routes.js", import.meta.url), "utf8");
 
@@ -129,6 +129,35 @@ test("time to the summit follows the climb profile at the rider's power", () => 
   assert.equal(climbTime(r, 20, 40, { power: 30, mass: 83 }), null);
 });
 
+test("the gear table and wheel match the Rust physics model", () => {
+  const physics = readFileSync(new URL("../src/physics.rs", import.meta.url), "utf8");
+  const table = physics.match(/ZWIFT_24_GEAR_RATIOS: \[f64; 24\] = \[([^\]]+)\]/)[1];
+  assert.deepEqual(table.split(",").filter((x) => x.trim()).map(Number), GEARS);
+  assert.equal(Number(physics.match(/WHEEL_CIRCUMFERENCE_M: f64 = ([\d.]+)/)[1]), WHEEL_M);
+});
+
+test("next 500 m and the suggested gear follow grade, power and target cadence", () => {
+  const z = Array.from({ length: 81 }, (_, i) => (i < 40 ? 0 : (i - 40) * 2));
+  const r = { step: 25, points: z.map((z) => ({ z })) };
+  assert.equal(ahead(r, 0).avg, 0);
+  assert.equal(ahead(r, 40).avg, 8);
+  assert.deepEqual(ahead(r, 75), { from: 75, to: 80, avg: 8 });
+  assert.equal(ahead(r, 80), null);
+  const rider = { power: 250, mass: 83, k: 1 };
+  const flat = suggestGear(r, 0, rider),
+    climb = suggestGear(r, 40, rider);
+  assert.ok(flat > climb && climb >= 1 && flat <= 24, `${flat} ${climb}`);
+  assert.ok(suggestGear(r, 0, { ...rider, power: 400 }) > flat);
+  assert.ok(suggestGear(r, 0, rider, 105) < flat);
+  // Drafting (k > 1) means more speed for the same power: a harder gear.
+  assert.ok(suggestGear(r, 0, { ...rider, k: 1.3 }) > flat);
+  // At 250 W on the flat (~38 km/h) and 90 rpm the ratio is ~3.3: gear 16-17.
+  assert.ok(flat >= 15 && flat <= 18, String(flat));
+  assert.equal(suggestGear(r, 0, { ...rider, power: 0 }), null);
+  assert.equal(suggestGear(r, 40, { ...rider, power: 20 }), null);
+  assert.equal(suggestGear(r, 0, null), null);
+});
+
 async function mount(id, settings = {}) {
   let channel, expire;
   const ipc = [];
@@ -197,8 +226,16 @@ test("panels show named climbs, Zwift totals for uncatalogued routes and the lea
     send(fixFor(name, progress, { name: "Road to Sky (event)" }));
     assert.equal(dom.h1.textContent, "Road to Sky (event)");
     assert.equal(dom.canvas.hidden, id === 3);
-    assert.equal(dom.article.children.length, id === 3 ? 7 : 2);
+    assert.equal(dom.article.children.length, id === 3 ? 9 : 2);
     if (id === 3) assert.equal(dom.footer.textContent, "Alpe du Zwift");
+
+    // Outside a climb the climb panel previews the next 500 m and a gear.
+    send(fixFor(name, 0.01, { power: 250, mass: 83, k: 1, gear: 9 }));
+    if (id === 3) {
+      assert.equal(dom.footer.textContent, "Fora de subida · Próximos 500 m");
+      const gear = dom.article.children.find((c) => c.textContent === "Marcha sugerida").children[0].textContent;
+      assert.match(gear, /^\d+ · agora 9$/);
+    }
     assert.ok(ipc.length && ipc.every((x) => x.action === "fit" && x.locked));
 
     send(fixFor("Hilltop Hustle", 0.5, { stats: { length: 13633.9, lead: 2205.2, ascent: 120 } }));
