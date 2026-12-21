@@ -71,11 +71,40 @@ try {
         Join-Path $repoRoot $OutDir
     }
 
+    # Dados do usuario (config e logs de treino) gravados ao lado do exe sobrevivem ao build.
+    $userData = @("zwift-ant.json", "logs")
+    $keepDir = Join-Path ([System.IO.Path]::GetTempPath()) ("zwift-ant-keep-" + [guid]::NewGuid().ToString("N"))
+    $kept = @()
+    function Restore-UserData {
+        foreach ($item in $kept) {
+            $targetDir = if ($item.Sub) { Join-Path $outPath $item.Sub } else { $outPath }
+            $target = Join-Path $targetDir $item.Name
+            if (Test-Path $item.Saved -PathType Container) {
+                New-Item -ItemType Directory -Path $target -Force | Out-Null
+                Copy-Item -Path (Join-Path $item.Saved "*") -Destination $target -Recurse -Force
+            } else {
+                New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
+                Copy-Item -Path $item.Saved -Destination $target -Force
+            }
+        }
+    }
     if (Test-Path $outPath) {
+        foreach ($sub in @("", "portable")) {
+            foreach ($name in $userData) {
+                $src = if ($sub) { Join-Path (Join-Path $outPath $sub) $name } else { Join-Path $outPath $name }
+                if (Test-Path $src) {
+                    $dest = Join-Path (Join-Path $keepDir ($(if ($sub) { $sub } else { "_root" }))) $name
+                    New-Item -ItemType Directory -Path (Split-Path $dest) -Force | Out-Null
+                    Copy-Item -Path $src -Destination $dest -Recurse -Force
+                    $kept += [pscustomobject]@{ Sub = $sub; Name = $name; Saved = $dest }
+                }
+            }
+        }
         try {
             Remove-Item -Path $outPath -Recurse -Force
         } catch {
-            throw "Nao foi possivel limpar '$outPath' (feche qualquer zwift-ant.exe em execucao nessa pasta e tente novamente): $($_.Exception.Message)"
+            Restore-UserData
+            throw "Nao foi possivel limpar '$outPath' (feche qualquer zwift-ant.exe em execucao nessa pasta e tente novamente; configuracoes e logs foram mantidos): $($_.Exception.Message)"
         }
     }
 
@@ -91,6 +120,13 @@ try {
     $zipName = "zwift-ant-$tag-windows-x64.zip"
     $zipPath = Join-Path $outPath $zipName
     Compress-Archive -Path (Join-Path $portableDir "*") -DestinationPath $zipPath -Force
+
+    # Restaura so depois do zip, para que dados pessoais nunca entrem no pacote.
+    Restore-UserData
+    if ($kept.Count -gt 0) {
+        Remove-Item -Path $keepDir -Recurse -Force
+        Write-Host "==> Configuracoes e logs do usuario mantidos em $outPath ($($kept.Count) item(ns))." -ForegroundColor Cyan
+    }
 
     $exeHash = (Get-FileHash -Path $exeOut -Algorithm SHA256).Hash.ToLowerInvariant()
     $zipHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
