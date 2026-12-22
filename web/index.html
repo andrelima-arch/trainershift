@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ZwiftANT — Virtual Shifting</title>
+  <title>TrainerShift — Virtual Shifting</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -13,11 +13,11 @@
       <div class="brand-cluster">
         <div class="brand-emblem" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M5 6h14L5 18h14" />
+            <path d="M6 11.75l6-6 6 6M6 18.25l6-6 6 6" />
           </svg>
         </div>
         <div class="brand-copy">
-          <h1>ZwiftANT</h1>
+          <h1>TrainerShift</h1>
           <p id="brandSubtitle" data-i18n="brandSubtitle">ANT+ FE-C · Virtual Shifting</p>
         </div>
       </div>
@@ -52,10 +52,10 @@
         <a
           id="updateBadge"
           class="update-pill hidden"
-          href="https://github.com/andrelima-arch/zwift-ant/releases/latest"
+          href="https://github.com/andrelima-arch/trainershift/releases/latest"
           target="_blank"
           rel="noopener noreferrer"
-          title="A newer version of ZwiftANT is available"
+          title="A newer version of TrainerShift is available"
           data-i18n-title="updateBadgeTitle"
         >
           <span class="update-dot" aria-hidden="true"></span>
@@ -116,7 +116,7 @@
         <div class="mw-status-bar neu-inset">
           <div class="mw-status-item">
             <span class="mw-lbl" data-i18n="mwLblService">Service</span>
-            <strong id="mwServiceInfo">ZwiftANT Play</strong>
+            <strong id="mwServiceInfo">TrainerShift Play</strong>
           </div>
           <div class="mw-status-item">
             <span class="mw-lbl" data-i18n="mwLblLastAction">Last input</span>
@@ -156,7 +156,7 @@
             </div>
           </div>
 
-          <label class="neu-switch mw-dircon-switch" title="OFF: releases the ANT+ USB dongle so MyWhoosh pairs Trainer + Heart Rate natively (recommended with MyShift). ON: ZwiftANT holds the ANT+ USB dongle and exposes the trainer over DirCon FTMS (required for Local Gears 24v)." data-i18n-title="mwDirconSwitchTitle">
+          <label class="neu-switch mw-dircon-switch" title="OFF: releases the ANT+ USB dongle so MyWhoosh pairs Trainer + Heart Rate natively (recommended with MyShift). ON: TrainerShift holds the ANT+ USB dongle and exposes the trainer over DirCon FTMS (required for Local Gears 24v)." data-i18n-title="mwDirconSwitchTitle">
             <span class="switch-caption" data-i18n="mwLblDirconFtms">ANT+ Trainer Bridge</span>
             <input type="checkbox" id="chkMywhooshDircon" checked />
             <span class="switch-track">
@@ -749,7 +749,7 @@
           </div>
 
           <div id="settingsRestartBanner" class="settings-restart-banner hidden" data-i18n="restartNotice">
-            Network or ANT+ ID changes saved — restart ZwiftANT to apply.
+            Network or ANT+ ID changes saved — restart TrainerShift to apply.
           </div>
 
           <div class="settings-footer">

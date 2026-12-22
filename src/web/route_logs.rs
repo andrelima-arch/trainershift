@@ -397,7 +397,11 @@ impl Parser {
 // Current Zwift builds write to %LOCALAPPDATA%\Zwift\logs; older ones used
 // Documents\Zwift\Logs. Both may exist, so follow the most recent Log.txt.
 fn directory() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("ZWIFTANT_ZWIFT_DIR") {
+    // ZWIFTANT_ZWIFT_DIR: nome usado até a v0.3.0.
+    if let Some(dir) = ["TRAINERSHIFT_ZWIFT_DIR", "ZWIFTANT_ZWIFT_DIR"]
+        .into_iter()
+        .find_map(std::env::var_os)
+    {
         return Some(PathBuf::from(dir).join("Logs"));
     }
     let local = std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Zwift/logs"));
@@ -748,7 +752,7 @@ fn live_view_keeps_the_route_chosen_hours_earlier_and_bounds_checkpoints() {
 fn incremental_reads_follow_appends_and_restart_after_rotation() {
     use std::io::Write;
     let path =
-        std::env::temp_dir().join(format!("zwiftant-incremental-{}.txt", std::process::id()));
+        std::env::temp_dir().join(format!("trainershift-incremental-{}.txt", std::process::id()));
     let header = "[6:00:00] Log Time: 6:00:00 2026-12-21\n";
     let route = "[6:00:01] [Route] RouteComputer route-set routeHash=1 worldId=1 route=A\n";
     std::fs::write(&path, format!("{header}{route}")).unwrap();
@@ -805,7 +809,7 @@ async fn route_log_refuses_cross_site_and_missing_fetch_metadata() {
 #[test]
 fn follows_the_most_recently_written_zwift_log_directory() {
     use std::time::{Duration, SystemTime};
-    let root = std::env::temp_dir().join(format!("zwiftant-route-dirs-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("trainershift-route-dirs-{}", std::process::id()));
     let dir = |name: &str, age: u64| {
         let path = root.join(name);
         std::fs::create_dir_all(&path).unwrap();

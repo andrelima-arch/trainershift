@@ -1,19 +1,19 @@
-//! Trava de instância única do ZwiftANT.
+//! Trava de instância única do TrainerShift.
 //!
 //! Evita abrir duas cópias do aplicativo disputando o mesmo dongle ANT+ USB e
 //! anunciando dois servidores DirCon na rede local. No Windows usa um mutex nomeado
 //! do kernel (`Local\...`), liberado automaticamente pelo sistema mesmo em crash ou
 //! `taskkill`.
 
-pub const ALREADY_RUNNING_MESSAGE: &str = "Another instance of ZwiftANT is already running.\n\n\
-Close the existing window (or stop the zwift-ant.exe process) before launching another one \
+pub const ALREADY_RUNNING_MESSAGE: &str = "Another instance of TrainerShift is already running.\n\n\
+Close the existing window (or stop the trainershift.exe or zwift-ant.exe process) before launching another one \
 to avoid ANT+ USB dongle conflicts.";
 
 /// Resultado da tentativa de assumir a instância principal.
 pub enum InstanceLock {
     /// Esta é a instância ativa; mantenha o guard vivo até o fim do processo.
     Acquired(SingleInstanceGuard),
-    /// Outra instância do ZwiftANT já está rodando nesta sessão.
+    /// Outra instância do TrainerShift já está rodando nesta sessão.
     AlreadyRunning,
 }
 
@@ -97,7 +97,7 @@ mod imp {
     pub fn notify_desktop_already_running(window_title: &str) {
         let title_w = to_wide_null(window_title);
         let msg_w = to_wide_null(ALREADY_RUNNING_MESSAGE);
-        let caption_w = to_wide_null("ZwiftANT");
+        let caption_w = to_wide_null("TrainerShift");
 
         unsafe {
             let existing = FindWindowW(ptr::null(), title_w.as_ptr());
@@ -130,9 +130,11 @@ mod imp {
 
 pub use imp::SingleInstanceGuard;
 
+// Nome da época do ZwiftANT, mantido para que a versão antiga e o TrainerShift nunca
+// rodem juntos disputando o dongle ANT+.
 const DEFAULT_MUTEX_NAME: &str = "Local\\ZwiftANT_SingleInstance_v1";
 
-/// Tenta reservar a trava de instância única do ZwiftANT.
+/// Tenta reservar a trava de instância única do TrainerShift.
 pub fn try_acquire() -> InstanceLock {
     imp::try_acquire_named(DEFAULT_MUTEX_NAME)
 }
@@ -148,7 +150,7 @@ mod tests {
 
     #[test]
     fn named_mutex_detects_second_instance_and_releases_on_drop() {
-        let name = format!("Local\\ZwiftANT_Test_SingleInstance_{}", std::process::id());
+        let name = format!("Local\\TrainerShift_Test_SingleInstance_{}", std::process::id());
         let first = imp::try_acquire_named(&name);
         let guard = match first {
             InstanceLock::Acquired(g) => g,

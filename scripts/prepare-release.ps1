@@ -1,10 +1,10 @@
 ﻿<#
 .SYNOPSIS
-    Atualiza a versao do ZwiftANT de forma atomica para preparar um novo release.
+    Atualiza a versao do TrainerShift de forma atomica para preparar um novo release.
 .DESCRIPTION
     Atualiza:
       - Cargo.toml
-      - Cargo.lock (via cargo update -p zwift-ant --offline)
+      - Cargo.lock (via cargo update -p trainershift --offline)
       - site/version.json
       - Fallbacks estaticos de versao em site/site.js e site/index.html
     Em seguida valida o build do GitHub Pages e a sintaxe JS.
@@ -42,7 +42,7 @@ try {
 
     # 2. Cargo.lock (sincroniza versao do pacote local sem alterar dependencias)
     Write-Host "==> Sincronizando Cargo.lock para $cleanVer..." -ForegroundColor Cyan
-    & cargo update -p zwift-ant --offline | Out-Null
+    & cargo update -p trainershift --offline | Out-Null
     if ($LASTEXITCODE -ne 0) {
         & cargo check --offline | Out-Null
         if ($LASTEXITCODE -ne 0) {
@@ -52,15 +52,15 @@ try {
 
     # 3. site/version.json
     $versionJsonPath = Join-Path $repoRoot "site\version.json"
-    $repoUrl = "https://github.com/andrelima-arch/zwift-ant"
+    $repoUrl = "https://github.com/andrelima-arch/trainershift"
     $versionJson = @"
 {
   "version": "$cleanVer",
   "tag": "$tag",
   "published_at": "$todayUtc",
   "release_url": "$repoUrl/releases/tag/$tag",
-  "download_exe_url": "$repoUrl/releases/latest/download/zwift-ant.exe",
-  "download_zip_url": "$repoUrl/releases/download/$tag/zwift-ant-$tag-windows-x64.zip",
+  "download_exe_url": "$repoUrl/releases/latest/download/trainershift.exe",
+  "download_zip_url": "$repoUrl/releases/download/$tag/trainershift-$tag-windows-x64.zip",
   "checksums_url": "$repoUrl/releases/latest/download/SHA256SUMS.txt",
   "notes_url": "$repoUrl/releases/latest"
 }
@@ -75,8 +75,8 @@ try {
     $siteJs = [regex]::Replace($siteJs, '(?m)^(\s*version:\s*)"[^"]+"', "`${1}`"$cleanVer`"", 1)
     $siteJs = [regex]::Replace(
         $siteJs,
-        'releases/download/v[^/]+/zwift-ant-v[^"]+-windows-x64\.zip',
-        "releases/download/$tag/zwift-ant-$tag-windows-x64.zip",
+        'releases/download/v[^/]+/trainershift-v[^"]+-windows-x64\.zip',
+        "releases/download/$tag/trainershift-$tag-windows-x64.zip",
         1
     )
     [System.IO.File]::WriteAllText($siteJsPath, $siteJs, $utf8NoBom)
@@ -97,8 +97,8 @@ try {
     )
     $siteHtml = [regex]::Replace(
         $siteHtml,
-        'releases/download/v[^/]+/zwift-ant-v[^"]+-windows-x64\.zip',
-        "releases/download/$tag/zwift-ant-$tag-windows-x64.zip",
+        'releases/download/v[^/]+/trainershift-v[^"]+-windows-x64\.zip',
+        "releases/download/$tag/trainershift-$tag-windows-x64.zip",
         1
     )
     [System.IO.File]::WriteAllText($siteHtmlPath, $siteHtml, $utf8NoBom)

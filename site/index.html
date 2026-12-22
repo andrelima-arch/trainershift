@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ZwiftANT — Native Virtual Shifting for ANT+ FE-C Smart Trainers</title>
+  <title>TrainerShift — Native Virtual Shifting for ANT+ FE-C Smart Trainers</title>
   <meta
     name="description"
     content="Open-source Rust bridge for Windows that connects any ANT+ FE-C smart trainer to Zwift over Direct Connect with 24-gear Virtual Shifting. 100% local processing."
@@ -18,11 +18,11 @@
       <a class="brand-cluster" href="./">
         <div class="brand-emblem" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M5 6h14L5 18h14" />
+            <path d="M6 11.75l6-6 6 6M6 18.25l6-6 6 6" />
           </svg>
         </div>
         <div class="brand-copy">
-          <span class="brand-name">ZwiftANT</span>
+          <span class="brand-name">TrainerShift</span>
           <span class="brand-sub" data-i18n="brandSubtitle">ANT+ FE-C · Virtual Shifting</span>
         </div>
       </a>
@@ -38,7 +38,7 @@
         <a class="nav-pill-btn" href="#download" data-i18n="navDownloadCta">Download .exe</a>
         <a
           class="icon-tile"
-          href="https://github.com/andrelima-arch/zwift-ant"
+          href="https://github.com/andrelima-arch/trainershift"
           target="_blank"
           rel="noopener noreferrer"
           title="GitHub Repository"
@@ -75,7 +75,7 @@
           <div class="hero-badges">
             <span class="badge-pill badge-accent">
               <span class="pulse-dot"></span>
-              <span id="heroVersionBadge">v0.3.0 · Windows 10/11</span>
+              <span id="heroVersionBadge">v0.4.0 · Windows 10/11</span>
             </span>
             <span class="badge-pill" data-i18n="badgeLocalPrivacy">100% Local · Zero Telemetry · GPLv3</span>
           </div>
@@ -89,7 +89,7 @@
             <a
               id="btnHeroDownload"
               class="btn-primary"
-              href="https://github.com/andrelima-arch/zwift-ant/releases/latest/download/zwift-ant.exe"
+              href="https://github.com/andrelima-arch/trainershift/releases/latest/download/trainershift.exe"
               rel="noopener noreferrer"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -97,7 +97,7 @@
                 <polyline points="7 10 12 15 17 10" />
                 <line x1="12" y1="15" x2="12" y2="3" />
               </svg>
-              <span id="btnHeroDownloadText" data-i18n="ctaDownload">Download zwift-ant.exe</span>
+              <span id="btnHeroDownloadText" data-i18n="ctaDownload">Download trainershift.exe</span>
             </a>
 
             <a class="btn-secondary" href="./demo/">
@@ -115,14 +115,14 @@
 
         <div class="neu-card hero-showcase">
           <div class="showcase-bar">
-            <span class="showcase-title" data-i18n="showcaseCaption">ZwiftANT Cockpit · Live Preview</span>
+            <span class="showcase-title" data-i18n="showcaseCaption">TrainerShift Cockpit · Live Preview</span>
             <span class="soft-chip" data-i18n="showcaseChip">24 Virtual Gears · 0.25×–4.00×</span>
           </div>
           <div class="media-frame neu-inset">
             <img
               id="imgCockpit"
               src="./images/cockpit-en-light.png"
-              alt="ZwiftANT Virtual Shifting Cockpit"
+              alt="TrainerShift Virtual Shifting Cockpit"
               loading="eager"
             />
           </div>
@@ -133,7 +133,7 @@
       <section id="how-it-works" class="section">
         <div class="section-head">
           <span class="eyebrow" data-i18n="eyebrowArch">100% Local Bridge Architecture</span>
-          <h2 data-i18n="titleArch">How ZwiftANT Works</h2>
+          <h2 data-i18n="titleArch">How TrainerShift Works</h2>
           <p class="section-sub" data-i18n="subArch">
             Runs alongside Zwift on the same Windows PC. Reads your ANT+ FE-C trainer over USB and exposes a native Direct Connect virtual-shifting trainer on localhost.
           </p>
@@ -144,7 +144,7 @@
             <img
               id="imgArchitecture"
               src="./images/architecture-en-light.svg"
-              alt="ZwiftANT Architecture Diagram — ANT+ FE-C to Zwift Direct Connect"
+              alt="TrainerShift Architecture Diagram — ANT+ FE-C to Zwift Direct Connect"
               loading="lazy"
             />
           </div>
@@ -199,9 +199,9 @@
           <article class="neu-card step-card">
             <div class="step-copy">
               <span class="step-num">01</span>
-              <h3 data-i18n="step1Title">Download, Plug In &amp; Launch ZwiftANT</h3>
+              <h3 data-i18n="step1Title">Download, Plug In &amp; Launch TrainerShift</h3>
               <p data-i18n="step1Desc">
-                Place zwift-ant.exe in its own folder (it stores zwift-ant.json and logs/ locally), plug in your ANT+ USB dongle, run the app, and spin the pedals to wake your trainer until ANT+ USB and Smart Trainer FE-C turn green.
+                Place trainershift.exe in its own folder (it stores trainershift.json and logs/ locally), plug in your ANT+ USB dongle, run the app, and spin the pedals to wake your trainer until ANT+ USB and Smart Trainer FE-C turn green.
               </p>
             </div>
             <div class="media-frame neu-inset step-media">
@@ -258,7 +258,7 @@
           <span class="eyebrow" data-i18n="eyebrowTry">Try Before Downloading</span>
           <h2 data-i18n="titleTry">Interactive Simulator Preview</h2>
           <p class="section-sub" data-i18n="subTry">
-            Explore the ZwiftANT cockpit right in your browser with simulated power and road gradients. To connect real ANT+ trainers, HRM sensors, and Zwift, simply download and run zwift-ant.exe on Windows.
+            Explore the TrainerShift cockpit right in your browser with simulated power and road gradients. To connect real ANT+ trainers, HRM sensors, and Zwift, simply download and run trainershift.exe on Windows.
           </p>
         </div>
 
@@ -268,11 +268,11 @@
             <h3 data-i18n="demoCardTitle">Interactive Cockpit Preview</h3>
           </div>
           <p data-i18n="demoCardDesc">
-            Test all 24 virtual gears, Gear Ratio Factor presets and slider, live SVG power curve, road gradients (Flat, Rolling, Climb, Descent), weight settings, and Light/Dark + EN/PT themes using ZwiftANT's exact physics engine in JavaScript.
+            Test all 24 virtual gears, Gear Ratio Factor presets and slider, live SVG power curve, road gradients (Flat, Rolling, Climb, Descent), weight settings, and Light/Dark + EN/PT themes using TrainerShift's exact physics engine in JavaScript.
           </p>
           <div class="mode-card-actions">
             <a class="btn-primary" href="./demo/" data-i18n="demoCardBtn">Open Simulator Preview</a>
-            <a class="btn-secondary" href="#download" data-i18n="demoCardDownload">Download zwift-ant.exe to Ride</a>
+            <a class="btn-secondary" href="#download" data-i18n="demoCardDownload">Download trainershift.exe to Ride</a>
           </div>
         </article>
       </section>
@@ -281,7 +281,7 @@
       <section id="download" class="section">
         <div class="section-head">
           <span class="eyebrow" data-i18n="eyebrowDownload">Latest Release</span>
-          <h2 data-i18n="titleDownload">Download ZwiftANT for Windows</h2>
+          <h2 data-i18n="titleDownload">Download TrainerShift for Windows</h2>
           <p class="section-sub" data-i18n="subDownload">
             Free and open-source under GPLv3. Direct binaries built automatically via GitHub Actions from public source code.
           </p>
@@ -293,14 +293,14 @@
               <div>
                 <span class="eyebrow" data-i18n="lblReleaseTag">Current Version</span>
                 <div class="version-heading">
-                  <strong id="dlVersionValue">v0.3.0</strong>
+                  <strong id="dlVersionValue">v0.4.0</strong>
                   <span id="dlPublishedDate" class="soft-chip">Windows x64</span>
                 </div>
               </div>
               <a
                 id="linkReleaseNotes"
                 class="soft-link"
-                href="https://github.com/andrelima-arch/zwift-ant/releases/latest"
+                href="https://github.com/andrelima-arch/trainershift/releases/latest"
                 target="_blank"
                 rel="noopener noreferrer"
                 data-i18n="linkReleaseNotes"
@@ -313,15 +313,15 @@
               <a
                 id="btnDlExe"
                 class="btn-primary"
-                href="https://github.com/andrelima-arch/zwift-ant/releases/latest/download/zwift-ant.exe"
+                href="https://github.com/andrelima-arch/trainershift/releases/latest/download/trainershift.exe"
                 rel="noopener noreferrer"
               >
-                <span data-i18n="btnDownloadExe">Download zwift-ant.exe</span>
+                <span data-i18n="btnDownloadExe">Download trainershift.exe</span>
               </a>
               <a
                 id="btnDlZip"
                 class="btn-secondary"
-                href="https://github.com/andrelima-arch/zwift-ant/releases/download/v0.3.0/zwift-ant-v0.3.0-windows-x64.zip"
+                href="https://github.com/andrelima-arch/trainershift/releases/download/v0.4.0/trainershift-v0.4.0-windows-x64.zip"
                 rel="noopener noreferrer"
               >
                 <span data-i18n="btnDownloadZip">Portable .zip</span>
@@ -329,7 +329,7 @@
               <a
                 id="btnDlChecksums"
                 class="btn-ghost"
-                href="https://github.com/andrelima-arch/zwift-ant/releases/latest/download/SHA256SUMS.txt"
+                href="https://github.com/andrelima-arch/trainershift/releases/latest/download/SHA256SUMS.txt"
                 target="_blank"
                 rel="noopener noreferrer"
               >
@@ -344,10 +344,10 @@
                 <span class="soft-chip" data-i18n="smartScreenTag">Unsigned Open-Source Binary</span>
               </div>
               <p data-i18n="smartScreenBody">
-                Because ZwiftANT is an independent open-source binary without a commercial code-signing certificate, Windows Defender SmartScreen may show "Unknown publisher" on first launch. Click More info → Run anyway, verify the SHA-256 hash against SHA256SUMS.txt, or compile directly from source with cargo build --release.
+                Because TrainerShift is an independent open-source binary without a commercial code-signing certificate, Windows Defender SmartScreen may show "Unknown publisher" on first launch. Click More info → Run anyway, verify the SHA-256 hash against SHA256SUMS.txt, or compile directly from source with cargo build --release.
               </p>
               <div class="cmd-row">
-                <code id="hashCmd">Get-FileHash .\zwift-ant.exe -Algorithm SHA256</code>
+                <code id="hashCmd">Get-FileHash .\trainershift.exe -Algorithm SHA256</code>
                 <button id="btnCopyHashCmd" class="mini-copy-btn" type="button" data-i18n="btnCopy">Copy</button>
               </div>
             </div>
@@ -377,13 +377,13 @@
     <!-- FOOTER -->
     <footer class="site-footer">
       <div class="footer-links">
-        <a href="https://github.com/andrelima-arch/zwift-ant" target="_blank" rel="noopener noreferrer">GitHub</a>
-        <a href="https://github.com/andrelima-arch/zwift-ant/releases" target="_blank" rel="noopener noreferrer" data-i18n="footerReleases">Releases</a>
-        <a href="https://github.com/andrelima-arch/zwift-ant/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" data-i18n="footerLicense">GPLv3 License</a>
+        <a href="https://github.com/andrelima-arch/trainershift" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/andrelima-arch/trainershift/releases" target="_blank" rel="noopener noreferrer" data-i18n="footerReleases">Releases</a>
+        <a href="https://github.com/andrelima-arch/trainershift/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" data-i18n="footerLicense">GPLv3 License</a>
         <a href="./demo/" data-i18n="footerDemo">Simulator Preview</a>
       </div>
       <p class="footer-disclaimer" data-i18n="footerDisclaimer">
-        ZwiftANT is an independent open-source community project and is not affiliated with, endorsed by, or associated with Zwift, Wahoo Fitness, Garmin, or ANT+. All trademarks belong to their respective owners.
+        TrainerShift is an independent open-source community project and is not affiliated with, endorsed by, or associated with Zwift, Wahoo Fitness, Garmin, or ANT+. All trademarks belong to their respective owners.
       </p>
     </footer>
   </div>

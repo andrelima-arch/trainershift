@@ -1,10 +1,10 @@
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
-use zwift_ant::bridge::Bridge;
-use zwift_ant::config::AppConfig;
-use zwift_ant::single_instance::{self, ALREADY_RUNNING_MESSAGE, InstanceLock};
-use zwift_ant::tui::TuiLogBuffer;
-use zwift_ant::{desktop, global_shift, tui, web};
+use trainershift::bridge::Bridge;
+use trainershift::config::AppConfig;
+use trainershift::single_instance::{self, ALREADY_RUNNING_MESSAGE, InstanceLock};
+use trainershift::tui::TuiLogBuffer;
+use trainershift::{desktop, global_shift, tui, web};
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
@@ -16,7 +16,7 @@ fn main() -> anyhow::Result<()> {
     let _instance_guard = match single_instance::try_acquire() {
         InstanceLock::Acquired(guard) => guard,
         InstanceLock::AlreadyRunning => {
-            eprintln!("ZwiftANT: {ALREADY_RUNNING_MESSAGE}");
+            eprintln!("TrainerShift: {ALREADY_RUNNING_MESSAGE}");
             if !headless && !use_tui {
                 desktop::hide_console_if_standalone();
                 single_instance::notify_desktop_already_running(desktop::WINDOW_TITLE);
@@ -47,7 +47,7 @@ fn main() -> anyhow::Result<()> {
     let config_global_shift = config.global_shift.clone();
 
     let (bridge, ui_port) = rt.block_on(async {
-        info!("Starting ZwiftANT...");
+        info!("Starting TrainerShift...");
         let bridge = Bridge::start(config).await?;
         global_shift::start(bridge.clone(), config_global_shift);
         let ui_port = web::start_web_server(bridge.clone(), log_buffer.clone()).await?;
@@ -58,7 +58,7 @@ fn main() -> anyhow::Result<()> {
     if headless {
         rt.block_on(async {
             println!("\n============================================================");
-            println!("  ZwiftANT — Headless / Web Mode");
+            println!("  TrainerShift — Headless / Web Mode");
             println!("  Web UI: http://127.0.0.1:{}", ui_port);
             println!("  Press Ctrl+C to exit.");
             println!("============================================================\n");
@@ -73,7 +73,7 @@ fn main() -> anyhow::Result<()> {
 
     rt.block_on(async {
         bridge.shutdown_on_exit().await;
-        info!("Shutting down ZwiftANT...");
+        info!("Shutting down TrainerShift...");
     });
     Ok(())
 }

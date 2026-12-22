@@ -1,9 +1,9 @@
 //! Troca de marcha global: teclado e gamepad XInput funcionam mesmo com o Zwift
-//! (ou MyWhoosh) em primeiro plano, sem precisar focar a janela do ZwiftANT.
+//! (ou MyWhoosh) em primeiro plano, sem precisar focar a janela do TrainerShift.
 //!
 //! - Teclado: hook `WH_KEYBOARD_LL`. Só as duas teclas configuradas são lidas; elas são
 //!   consumidas (o jogo não as recebe) apenas quando a troca acontece, para não quebrar
-//!   a digitação em outros programas. Com a janela do ZwiftANT em foco, a própria
+//!   a digitação em outros programas. Com a janela do TrainerShift em foco, a própria
 //!   interface trata as teclas (sem troca duplicada).
 //! - Gamepad: `XInputGetState` a ~60 Hz; o jogo continua recebendo os botões.
 //!
@@ -15,7 +15,7 @@ use serde::Serialize;
 /// Janela em primeiro plano no momento da tecla/botão.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
-    /// O próprio ZwiftANT (a interface web já trata o teclado)
+    /// O próprio TrainerShift (a interface web já trata o teclado)
     Own,
     /// Zwift ou MyWhoosh
     Game,
@@ -144,7 +144,7 @@ impl PadState {
             }
             self.held[slot] = now;
         }
-        // Os dois juntos se anulam; o gamepad também vale com o ZwiftANT em foco.
+        // Os dois juntos se anulam; o gamepad também vale com o TrainerShift em foco.
         (delta != 0 && cfg.gamepad && (!cfg.game_only || target() != Target::Other))
             .then_some(delta)
     }
@@ -440,10 +440,10 @@ mod tests {
     }
 
     #[test]
-    fn keys_pass_through_outside_the_game_and_in_zwiftant() {
+    fn keys_pass_through_outside_the_game_and_in_trainershift() {
         let c = cfg();
         let mut k = KeyState::default();
-        // Digitar `]` no navegador ou no próprio ZwiftANT não troca nem some.
+        // Digitar `]` no navegador ou no próprio TrainerShift não troca nem some.
         assert_eq!(
             k.on_key(&c, UP.into(), true, || Target::Other),
             KeyAction::Pass
@@ -461,7 +461,7 @@ mod tests {
             KeyAction::Pass
         );
 
-        // Sem a restrição ao jogo, vale em qualquer janela menos o ZwiftANT.
+        // Sem a restrição ao jogo, vale em qualquer janela menos o TrainerShift.
         let any = GlobalShiftConfig {
             game_only: false,
             ..cfg()

@@ -1,6 +1,8 @@
-# ZwiftANT
+# TrainerShift
 
-[Read in English](README.md) · [Baixar `zwift-ant.exe`](https://github.com/andrelima-arch/zwift-ant/releases/latest) · [Prévia Simulada](https://andrelima-arch.github.io/zwift-ant/demo/)
+**Marcha virtual fácil para rolos ANT+ FE-C. Funciona com o Zwift.** *(antigo ZwiftANT)*
+
+[Read in English](README.md) · [Baixar `trainershift.exe`](https://github.com/andrelima-arch/trainershift/releases/latest) · [Prévia Simulada](https://andrelima-arch.github.io/trainershift/demo/)
 
 Use as **24 marchas virtuais nativas do Zwift** em qualquer **smart trainer ANT+ FE-C** no Windows — executável único portátil, 100% local, sem instalador.
 
@@ -8,7 +10,7 @@ Use as **24 marchas virtuais nativas do Zwift** em qualquer **smart trainer ANT+
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/cockpit-pt-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/images/cockpit-pt-light.png">
-    <img alt="Cockpit Desktop do ZwiftANT" src="docs/images/cockpit-pt-light.png" width="100%">
+    <img alt="Cockpit Desktop do TrainerShift" src="docs/images/cockpit-pt-light.png" width="100%">
   </picture>
 </p>
 
@@ -23,7 +25,7 @@ Use as **24 marchas virtuais nativas do Zwift** em qualquer **smart trainer ANT+
 
 ## O que você ganha
 
-- **24 marchas virtuais num rolo ANT+:** o ZwiftANT aparece no Zwift como um rolo Wi-Fi e transforma marcha + inclinação da pista em resistência no rolo.
+- **24 marchas virtuais num rolo ANT+:** o TrainerShift aparece no Zwift como um rolo Wi-Fi e transforma marcha + inclinação da pista em resistência no rolo.
 - **Troque marcha do seu jeito:** Zwift Play / Click no jogo, os botões na tela ou, com o Zwift em primeiro plano, `]` / `[`, um passador de slides ou um controle (RB / LB).
 - **HUD no Windows:** barra de métricas e painéis de Mapa, Altimetria e Subida que acompanham a sua rota no Zwift, com as subidas.
 - **Zonas de treino:** potência e frequência cardíaca coloridas por zona, como num ciclocomputador.
@@ -32,28 +34,28 @@ Use as **24 marchas virtuais nativas do Zwift** em qualquer **smart trainer ANT+
 
 ## Como usar (3 passos)
 
-1. **Baixe e abra:** coloque o [`zwift-ant.exe`](https://github.com/andrelima-arch/zwift-ant/releases/latest) em uma pasta própria (ex.: `C:\ZwiftANT\`), plugue o dongle ANT+ USB, dê duplo clique no `zwift-ant.exe` e dê algumas pedaladas até **ANT+ USB** e **Smart Trainer FE-C** ficarem verdes.
+1. **Baixe e abra:** coloque o [`trainershift.exe`](https://github.com/andrelima-arch/trainershift/releases/latest) em uma pasta própria (ex.: `C:\TrainerShift\`), plugue o dongle ANT+ USB, dê duplo clique no `trainershift.exe` e dê algumas pedaladas até **ANT+ USB** e **Smart Trainer FE-C** ficarem verdes.
    - *Aviso do Windows SmartScreen:* binário open-source sem assinatura paga — clique em **Mais informações → Executar assim mesmo** (ou confira `SHA256SUMS.txt`).
 2. **Pareie no Zwift:** em **Dispositivos Pareados**, escolha **`KICKR CORE 0001`** com ícone de **Wi-Fi / Rede** em **Potência**, **Cadência** e **Controlável** (e opcionalmente **Cardíaco**). Pareie o **Zwift Play / Click** direto em **Controles** no Zwift.
-3. **Pedale e troque marchas:** use as marchas `1–24` no Zwift Play / Click, `←` / `→` na janela do ZwiftANT ou `]` / `[` com o Zwift em primeiro plano. Deixe a corrente em uma marcha física silenciosa e ajuste o **Fator de Gear Ratio** (`0.25×`–`4.00×`) até a marcha `11` ficar neutra no plano.
+3. **Pedale e troque marchas:** use as marchas `1–24` no Zwift Play / Click, `←` / `→` na janela do TrainerShift ou `]` / `[` com o Zwift em primeiro plano. Deixe a corrente em uma marcha física silenciosa e ajuste o **Fator de Gear Ratio** (`0.25×`–`4.00×`) até a marcha `11` ficar neutra no plano.
 
 ---
 
 ## HUD e painéis de percurso no Windows
 
 <p align="center">
-  <img alt="Barra do HUD do ZwiftANT com os painéis de Mapa, Altimetria e Subida no Road to Sky" src="docs/images/hud-pt.png" width="100%">
+  <img alt="Barra do HUD do TrainerShift com os painéis de Mapa, Altimetria e Subida no Road to Sky" src="docs/images/hud-pt.png" width="100%">
 </p>
 
 - **Barra de métricas:** potência, cadência, frequência cardíaca, marcha, inclinação e W/kg. No cartão de telemetria, clique em **Mostrar HUD** e escolha o formato, as métricas e a opacidade em **Configurações → HUD**. Com as zonas de treino ligadas, potência, W/kg e FC ficam na cor da zona.
 - **Painéis de percurso:** ative **Mapa**, **Altimetria** e **Subida** separadamente em **Configurações → Percurso · HUD**. Expanda as opções de cada painel para escolher campos, tamanho, opacidade e zoom do mapa.
-- **Posição:** arraste a barra ou qualquer painel. **Travar posição** passa os cliques ao jogo. O HUD continua visível ao minimizar o ZwiftANT, **Ocultar HUD** o fecha e, ao mostrar de novo na mesma sessão, ele volta à última posição. As preferências são salvas automaticamente.
-- Se a tela cheia exclusiva cobrir o HUD, use o modo janela ou janela sem bordas. Métricas de sensores pareados diretamente com o MyWhoosh podem ficar indisponíveis no ZwiftANT.
+- **Posição:** arraste a barra ou qualquer painel. **Travar posição** passa os cliques ao jogo. O HUD continua visível ao minimizar o TrainerShift, **Ocultar HUD** o fecha e, ao mostrar de novo na mesma sessão, ele volta à última posição. As preferências são salvas automaticamente.
+- Se a tela cheia exclusiva cobrir o HUD, use o modo janela ou janela sem bordas. Métricas de sensores pareados diretamente com o MyWhoosh podem ficar indisponíveis no TrainerShift.
 
 <details>
 <summary><strong>Como a rota e as subidas são reconhecidas</strong></summary>
 
-- **Fonte:** o log do próprio Zwift, em `%LOCALAPPDATA%/Zwift/logs` nas versões atuais ou `Documentos/Zwift/Logs` nas antigas (vale o mais recente). Para outro local, defina `ZWIFTANT_ZWIFT_DIR` com a pasta que contém `Logs`. Nada de captura de tela nem comandos ao rolo.
+- **Fonte:** o log do próprio Zwift, em `%LOCALAPPDATA%/Zwift/logs` nas versões atuais ou `Documentos/Zwift/Logs` nas antigas (vale o mais recente). Para outro local, defina `TRAINERSHIFT_ZWIFT_DIR` com a pasta que contém `Logs`. Nada de captura de tela nem comandos ao rolo.
 - **Rota:** reconhecida quando você a escolhe no Zwift (pelo hash da rota), então os painéis já a mostram no lead-in. O checkpoint 1 é a largada e as voltas são contadas. Uma rota reconhecida continua na tela quando você para e some ao terminar o pedal.
 - **Posição:** entre checkpoints, um modelo de potência calibrado pelo espaçamento real dos checkpoints. Desvios, paradas e vácuo ainda podem afetar a precisão.
 - **Troca de rota:** se você troca de rota no meio do pedal, entra junto de outro ciclista ou a rota é desligada (numa meia-volta, por exemplo), os painéis acompanham na hora, mostram "A caminho da rota" em vez de lead-in e passam para a rota cujos checkpoints começarem a chegar. Ao entrar num pace partner (ou em outro ciclista) de outra rota, a nova rota e a sua posição nela aparecem na hora, a partir do checkpoint que o Zwift registra na entrada.
@@ -96,13 +98,13 @@ A aba **Logs** mostra, nos últimos 30 s, a perda de pacotes ANT+ e a taxa receb
 
 ### Arquitetura
 
-O ZwiftANT lê seu rolo ANT+ FE-C (e cinta ANT+ HRM opcional no Canal 1) via USB, converte a marcha virtual + inclinação da pista em resistência para o rolo e anuncia um rolo Direct Connect local (`_wahoo-fitness-tnp._tcp.local.`) para o Zwift.
+O TrainerShift lê seu rolo ANT+ FE-C (e cinta ANT+ HRM opcional no Canal 1) via USB, converte a marcha virtual + inclinação da pista em resistência para o rolo e anuncia um rolo Direct Connect local (`_wahoo-fitness-tnp._tcp.local.`) para o Zwift.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-pt-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/images/architecture-pt-light.svg">
-    <img alt="Arquitetura do ZwiftANT" src="docs/images/architecture-pt-light.svg" width="100%">
+    <img alt="Arquitetura do TrainerShift" src="docs/images/architecture-pt-light.svg" width="100%">
   </picture>
 </p>
 
@@ -121,19 +123,20 @@ O ZwiftANT lê seu rolo ANT+ FE-C (e cinta ANT+ HRM opcional no Canal 1) via USB
 <details>
 <summary><strong>Configurações, logs automáticos e modos avançados</strong></summary>
 
-- **Pasta portátil:** `zwift-ant.json` e `logs/` ficam salvos na mesma pasta do `zwift-ant.exe`.
+- **Pasta portátil:** `trainershift.json` e `logs/` ficam salvos na mesma pasta do `trainershift.exe`.
+- **Vindo do ZwiftANT (v0.3.0 ou anterior):** coloque o `trainershift.exe` na mesma pasta do antigo `zwift-ant.exe`. As configurações do `zwift-ant.json` são importadas na primeira abertura e a pasta `logs/` continua valendo; depois pode apagar o `.exe` antigo.
 - **Log automático por abertura:** cada execução grava automaticamente `logs/treino_AAAAMMDD_HHMMSS.jsonl` (atalho `L` para parar ou iniciar novo arquivo).
 - **Configurações (⚙️ ou `,`):**
   - `min_grade_pct` / `max_grade_pct` (aplicado em tempo real; padrão `-10%` a `+16%`)
   - `preferred_ant_device_id` / `preferred_hrm_device_id` (`0` = automático; aplica ao reiniciar)
   - `advertised_name` (padrão `"KICKR CORE 0001"`; aplica ao reiniciar)
   - `global_shift` (aplicado em tempo real): troca de marcha com o Zwift ou MyWhoosh em primeiro plano. Por padrão `]` / `[`, ou qualquer tecla que você pressionar nas Configurações (passador de slides e controle de mídia também servem), e RB / LB num gamepad compatível com Xbox (XInput). As teclas de marcha só deixam de chegar ao jogo quando trocam a marcha; nos outros programas digitam normalmente. Os botões do gamepad continuam chegando ao jogo.
-  - Veja [`zwift-ant.example.json`](zwift-ant.example.json) para referência completa.
+  - Veja [`trainershift.example.json`](trainershift.example.json) para referência completa.
 - **Modos de execução:**
   ```powershell
-  .\zwift-ant.exe            # Padrão: janela desktop nativa (WebView2)
-  .\zwift-ant.exe --tui      # Interface no terminal (TUI)
-  .\zwift-ant.exe --headless # Logs no terminal + interface local em http://127.0.0.1:7878
+  .\trainershift.exe            # Padrão: janela desktop nativa (WebView2)
+  .\trainershift.exe --tui      # Interface no terminal (TUI)
+  .\trainershift.exe --headless # Logs no terminal + interface local em http://127.0.0.1:7878
   ```
 
 </details>
@@ -152,7 +155,7 @@ cargo clippy --all-targets -- -D warnings
 node scripts/build-pages.mjs
 node scripts/capture-docs.mjs
 
-# Gerar release padronizado em dist/ (zwift-ant.exe, portable/, .zip, SHA256SUMS.txt)
+# Gerar release padronizado em dist/ (trainershift.exe, portable/, .zip, SHA256SUMS.txt)
 .\scripts\build-release.ps1
 ```
 

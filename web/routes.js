@@ -381,8 +381,8 @@
     return decoded.get(name);
   }
 
-  const channel = new BroadcastChannel("zwiftant-route");
-  if (window.zwiftAntDesktop && document.getElementById("hudSettings")) {
+  const channel = new BroadcastChannel("trainershift-route");
+  if (window.trainerShiftDesktop && document.getElementById("hudSettings")) {
     const host = document.createElement("div");
     host.className = "settings-section";
     document.getElementById("hudSettings").after(host);
@@ -441,7 +441,7 @@
 
     // Live rider data for the power model. Replay never feeds the bridge or uses it.
     function rider() {
-      const s = window.zwiftAntState,
+      const s = window.trainerShiftState,
         t = s?.telemetry;
       if (!s?.devices?.trainer_connected || !t) return null;
       return {

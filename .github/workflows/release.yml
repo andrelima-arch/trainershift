@@ -27,8 +27,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "${{ github.ref_name }}" `
-            "dist\zwift-ant.exe" `
-            "dist\zwift-ant-${{ github.ref_name }}-windows-x64.zip" `
+            "dist\trainershift.exe" `
+            "dist\trainershift-${{ github.ref_name }}-windows-x64.zip" `
             "dist\SHA256SUMS.txt" `
-            --title "ZwiftANT ${{ github.ref_name }}" `
+            --title "TrainerShift ${{ github.ref_name }}" `
             --generate-notes

@@ -33,7 +33,7 @@ pub const NEUTRAL_PHYSICAL_RATIO: f64 = 2.22;
 const GRAVITY: f64 = 9.80665;
 const WHEEL_CIRCUMFERENCE_M: f64 = 2.105; // 700x25c padrão
 
-// Limites padrão de inclinação para o rolo FE-C (configuráveis via `zwift-ant.json`)
+// Limites padrão de inclinação para o rolo FE-C (configuráveis via `trainershift.json`)
 pub const DEFAULT_MIN_TRAINER_GRADE_PCT: f64 = -10.0;
 pub const DEFAULT_MAX_TRAINER_GRADE_PCT: f64 = 16.0;
 const SOFT_LIMIT_KNEE_PCT: f64 = 2.0;

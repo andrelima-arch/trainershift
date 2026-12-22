@@ -4,7 +4,7 @@
 //! Nota: Zwift Play / Click possuem apenas rádio BLE (1 conexão ativa por vez).
 //! Quando estiver usando o Zwift, pareie o Zwift Play diretamente no Zwift (Controls)
 //! para manter direção, freio, menus e HUD de marcha — o Zwift envia o GearRatio ao
-//! ZwiftANT automaticamente via Direct Connect.
+//! TrainerShift automaticamente via Direct Connect.
 //!
 //! Este módulo só escaneia quando o usuário solicita explicitamente e faz cancelamento
 //! cooperativo com `stop_scan()` + `unsubscribe()` + `disconnect()` para liberar o

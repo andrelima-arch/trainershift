@@ -2,7 +2,9 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const CONFIG_FILENAME: &str = "zwift-ant.json";
+const CONFIG_FILENAME: &str = "trainershift.json";
+/// Nome usado até a v0.3.0, quando o app se chamava ZwiftANT.
+const LEGACY_CONFIG_FILENAME: &str = "zwift-ant.json";
 const LOGS_DIRNAME: &str = "logs";
 
 pub const DEFAULT_MIN_GRADE_PCT: f64 = -10.0;
@@ -64,7 +66,7 @@ pub enum MyWhooshShiftMode {
     /// Encaminha Shift Up/Down para o MyShift nativo do MyWhoosh e mantém o offset local neutro.
     #[default]
     Myshift,
-    /// Mantém as 24 marchas virtuais locais do ZwiftANT e encaminha apenas direção/freio/menus ao MyWhoosh.
+    /// Mantém as 24 marchas virtuais locais do TrainerShift e encaminha apenas direção/freio/menus ao MyWhoosh.
     LocalGears,
 }
 
@@ -106,7 +108,7 @@ pub const DEFAULT_SHIFT_DOWN_KEY: u16 = 0xDB;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct GlobalShiftConfig {
-    /// Lê as teclas de marcha em qualquer janela (sem precisar focar o ZwiftANT)
+    /// Lê as teclas de marcha em qualquer janela (sem precisar focar o TrainerShift)
     pub keyboard: bool,
     /// Código de tecla virtual do Windows para subir marcha
     pub up_key: u16,
@@ -229,7 +231,7 @@ fn default_trainer_name() -> String {
 }
 
 fn default_mywhoosh_obc_name() -> String {
-    "ZwiftANT Play".to_string()
+    "TrainerShift Play".to_string()
 }
 
 fn default_rider_weight_kg() -> f64 {
@@ -252,7 +254,7 @@ fn default_max_grade_pct() -> f64 {
     DEFAULT_MAX_GRADE_PCT
 }
 
-/// Resolve a pasta portátil de dados (`zwift-ant.json` e `logs/`):
+/// Resolve a pasta portátil de dados (`trainershift.json` e `logs/`):
 /// - Para executável portátil distribuído: sempre a própria pasta do `.exe` (mesmo aberto por atalho).
 /// - Em desenvolvimento dentro de `target/debug` ou `target/release`: usa a pasta atual (`.`).
 fn resolve_data_dir_for_exe(exe_path: Option<&Path>) -> PathBuf {
@@ -271,7 +273,7 @@ fn resolve_data_dir_for_exe(exe_path: Option<&Path>) -> PathBuf {
     }
 }
 
-/// Pasta portátil onde `zwift-ant.json` e `logs/` ficam guardados.
+/// Pasta portátil onde `trainershift.json` e `logs/` ficam guardados.
 pub fn app_data_dir() -> PathBuf {
     let exe = std::env::current_exe().ok();
     resolve_data_dir_for_exe(exe.as_deref())
@@ -313,19 +315,38 @@ impl Default for AppConfig {
 
 impl AppConfig {
     pub fn load() -> Self {
-        let path = config_path();
-        if let Ok(content) = fs::read_to_string(&path)
+        Self::load_from(&app_data_dir())
+    }
+
+    /// Sem `trainershift.json`, importa o `zwift-ant.json` da mesma pasta para o nome novo.
+    /// O arquivo antigo fica intacto.
+    fn load_from(dir: &Path) -> Self {
+        let path = dir.join(CONFIG_FILENAME);
+        let legacy = !path.exists();
+        let source = if legacy {
+            dir.join(LEGACY_CONFIG_FILENAME)
+        } else {
+            path.clone()
+        };
+        if let Ok(content) = fs::read_to_string(source)
             && let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&content)
         {
             cfg.sanitize();
+            if legacy {
+                cfg.save_to(&path);
+            }
             return cfg;
         }
         Self::default()
     }
 
     pub fn save(&self) {
+        self.save_to(&config_path());
+    }
+
+    fn save_to(&self, path: &Path) {
         if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = fs::write(config_path(), json);
+            let _ = fs::write(path, json);
         }
     }
 
@@ -415,17 +436,62 @@ mod tests {
 
     #[test]
     fn portable_dir_uses_exe_folder_except_cargo_target() {
-        let standalone = Path::new("C:/Apps/ZwiftANT/zwift-ant.exe");
+        let standalone = Path::new("C:/Apps/TrainerShift/trainershift.exe");
         assert_eq!(
             resolve_data_dir_for_exe(Some(standalone)),
-            PathBuf::from("C:/Apps/ZwiftANT")
+            PathBuf::from("C:/Apps/TrainerShift")
         );
 
-        let dev_release = Path::new("C:/proj/zwift-ant/target/release/zwift-ant.exe");
+        let dev_release = Path::new("C:/proj/trainershift/target/release/trainershift.exe");
         assert_eq!(resolve_data_dir_for_exe(Some(dev_release)), PathBuf::from("."));
 
-        let dev_debug = Path::new("C:/proj/zwift-ant/target/debug/zwift-ant.exe");
+        let dev_debug = Path::new("C:/proj/trainershift/target/debug/trainershift.exe");
         assert_eq!(resolve_data_dir_for_exe(Some(dev_debug)), PathBuf::from("."));
+    }
+
+    fn temp_config_dir(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("trainershift-config-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn imports_zwift_ant_config_once_and_keeps_the_original() {
+        let dir = temp_config_dir("import");
+        let old = r#"{"gear_factor":1.4,"control_mode":"simulation_grade","advertised_name":"KICKR CORE 0042","mywhoosh_obc_name":"ZwiftANT Play","ftp_w":251}"#;
+        fs::write(dir.join(LEGACY_CONFIG_FILENAME), old).unwrap();
+
+        let cfg = AppConfig::load_from(&dir);
+        assert_eq!((cfg.gear_factor, cfg.ftp_w), (1.4, 251));
+        assert_eq!(cfg.advertised_name, "KICKR CORE 0042");
+        // O nome já pareado no MyWhoosh não muda sozinho.
+        assert_eq!(cfg.mywhoosh_obc_name, "ZwiftANT Play");
+        assert_eq!(
+            fs::read_to_string(dir.join(LEGACY_CONFIG_FILENAME)).unwrap(),
+            old
+        );
+
+        // Depois de importado, só o arquivo novo vale.
+        let imported = fs::read_to_string(dir.join(CONFIG_FILENAME)).unwrap();
+        fs::write(
+            dir.join(CONFIG_FILENAME),
+            imported.replace("\"ftp_w\": 251", "\"ftp_w\": 260"),
+        )
+        .unwrap();
+        assert_eq!(AppConfig::load_from(&dir).ftp_w, 260);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn missing_or_broken_legacy_config_falls_back_to_defaults_without_writing() {
+        let dir = temp_config_dir("broken");
+        assert_eq!(AppConfig::load_from(&dir).ftp_w, 0);
+        fs::write(dir.join(LEGACY_CONFIG_FILENAME), "{ broken").unwrap();
+        assert_eq!(AppConfig::load_from(&dir).advertised_name, "KICKR CORE 0001");
+        assert!(!dir.join(CONFIG_FILENAME).exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -440,7 +506,7 @@ mod tests {
         assert_eq!(cfg.platform_mode, PlatformMode::Zwift);
         assert_eq!(cfg.mywhoosh_shift_mode, MyWhooshShiftMode::Myshift);
         assert!(cfg.mywhoosh_dircon_enabled);
-        assert_eq!(cfg.mywhoosh_obc_name, "ZwiftANT Play");
+        assert_eq!(cfg.mywhoosh_obc_name, "TrainerShift Play");
         assert_eq!(cfg.gear_factor, 1.15);
     }
 
@@ -498,14 +564,14 @@ mod tests {
 
     #[test]
     fn example_config_documents_the_global_shift_defaults() {
-        let example: AppConfig = serde_json::from_str(include_str!("../zwift-ant.example.json"))
+        let example: AppConfig = serde_json::from_str(include_str!("../trainershift.example.json"))
             .expect("example config parses");
         assert_eq!(example.global_shift, GlobalShiftConfig::default());
     }
 
     #[test]
     fn sanitize_obc_name_falls_back_cleanly() {
-        assert_eq!(sanitize_obc_name("   ...  "), "ZwiftANT Play");
+        assert_eq!(sanitize_obc_name("   ...  "), "TrainerShift Play");
         assert_eq!(sanitize_obc_name("My\0 Play.Bridge"), "My PlayBridge");
     }
 }

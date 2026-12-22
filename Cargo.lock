@@ -3531,6 +3531,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "trainershift"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "btleplug",
+ "crossterm",
+ "futures",
+ "local-ip-address",
+ "mdns-sd",
+ "proptest",
+ "ratatui",
+ "rusb",
+ "serde",
+ "serde_json",
+ "tao",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "windows-sys 0.61.2",
+ "wry",
+]
+
+[[package]]
 name = "tungstenite"
 version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4427,28 +4452,3 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[package]]
-name = "zwift-ant"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "axum",
- "btleplug",
- "crossterm",
- "futures",
- "local-ip-address",
- "mdns-sd",
- "proptest",
- "ratatui",
- "rusb",
- "serde",
- "serde_json",
- "tao",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "windows-sys 0.61.2",
- "wry",
-]

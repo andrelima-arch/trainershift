@@ -1,4 +1,4 @@
-//! Orquestrador central do ZwiftANT.
+//! Orquestrador central do TrainerShift.
 //!
 //! Mantém o estado unificado em tempo real entre:
 //! - Rolo Smart Trainer ANT+ FE-C (ou Simulador)
@@ -529,7 +529,7 @@ impl InternalState {
                     && !self.connected_dircon_clients.is_empty()
                 {
                     self.push_log(
-                        "Aviso: controle BLE preso no ZwiftANT enquanto o Zwift está conectado — o Zwift não conseguirá parear este controle.",
+                        "Aviso: controle BLE preso no TrainerShift enquanto o Zwift está conectado — o Zwift não conseguirá parear este controle.",
                     );
                 }
             }
@@ -775,7 +775,7 @@ pub(crate) fn apply_mywhoosh_settings_update(
 
     if let Some(sm) = upd.shift_mode {
         config.mywhoosh_shift_mode = sm;
-        // Marchas Locais (24v) exigem que o ZwiftANT controle o rolo ANT+ via DirCon FTMS.
+        // Marchas Locais (24v) exigem que o TrainerShift controle o rolo ANT+ via DirCon FTMS.
         if sm == MyWhooshShiftMode::LocalGears && upd.dircon_enabled.is_none() {
             config.mywhoosh_dircon_enabled = true;
         }
@@ -1057,7 +1057,7 @@ impl Bridge {
                                 s.push_log("Marcha Virtual nativa do Zwift ativada!");
                                 if s.ble_controller_state != "idle" {
                                     s.push_log(
-                                        "Aviso: controle BLE ativo no ZwiftANT — desconecte-o aqui para o Zwift enxergar o Zwift Play.",
+                                        "Aviso: controle BLE ativo no TrainerShift — desconecte-o aqui para o Zwift enxergar o Zwift Play.",
                                     );
                                 }
                             }
@@ -1300,7 +1300,7 @@ impl Bridge {
             }
         });
 
-        info!("ZwiftANT bridge iniciado com sucesso.");
+        info!("TrainerShift bridge iniciado com sucesso.");
 
         Ok(Self {
             state,
@@ -1405,7 +1405,7 @@ impl Bridge {
         }
         if restart_fields_changed {
             let msg = format!(
-                "Configurações de rede/ANT+ salvas ('{}', rolo #{}, HRM #{}) — reinicie o ZwiftANT para aplicar.",
+                "Configurações de rede/ANT+ salvas ('{}', rolo #{}, HRM #{}) — reinicie o TrainerShift para aplicar.",
                 s.config.advertised_name,
                 s.config.preferred_ant_device_id,
                 s.config.preferred_hrm_device_id
@@ -1567,7 +1567,7 @@ impl Bridge {
                 let _ = self.ant_cmd_tx.send(cmd);
                 let label = match sm {
                     MyWhooshShiftMode::Myshift => "MyShift (MyWhoosh — offset local neutro)",
-                    MyWhooshShiftMode::LocalGears => "Marchas Locais (24v ZwiftANT)",
+                    MyWhooshShiftMode::LocalGears => "Marchas Locais (24v TrainerShift)",
                 };
                 s.push_log(format!("MyWhoosh modo de marcha alterado para {}", label));
                 encode_button_state(&mapped.obc_updates)

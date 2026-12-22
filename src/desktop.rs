@@ -46,7 +46,7 @@ mod win_console {
     }
 }
 
-/// Gera um ícone RGBA 64x64 procedural (quadrado arredondado azul-índigo com "Z" branco)
+/// Gera um ícone RGBA 64x64 procedural (quadrado arredondado azul-índigo com duas setas de marcha brancas)
 /// para a barra de título e barra de tarefas do Windows, sem depender de arquivos externos.
 fn build_app_icon() -> Option<Icon> {
     const SIZE: usize = 64;
@@ -90,14 +90,15 @@ fn build_app_icon() -> Option<Icon> {
                 )
             };
 
-            // Letra "Z" geométrica branca no centro
-            let nx = (fx - 18.0) / 28.0; // 0..1
-            let ny = (fy - 18.0) / 28.0; // 0..1
-            let in_bounds = (0.0..=1.0).contains(&nx) && (0.0..=1.0).contains(&ny);
-            let is_z = in_bounds && (ny <= 0.21 || ny >= 0.79 || ((1.0 - nx) - ny).abs() <= 0.16);
+            // Duas setas "subir marcha" brancas, com os vértices em (32, 17) e (32, 33)
+            let dx = (fx - size_f * 0.5).abs();
+            let is_mark = dx <= 16.0
+                && [17.0, 33.0]
+                    .iter()
+                    .any(|apex| (fy - apex - dx).abs() <= 3.25 * std::f32::consts::SQRT_2);
 
             let idx = (y * SIZE + x) * 4;
-            if is_z {
+            if is_mark {
                 rgba[idx] = 255;
                 rgba[idx + 1] = 255;
                 rgba[idx + 2] = 255;
@@ -113,6 +114,8 @@ fn build_app_icon() -> Option<Icon> {
     Icon::from_rgba(rgba, SIZE as u32, SIZE as u32).ok()
 }
 
+// Pasta da época do ZwiftANT, mantida porque guarda as preferências da interface
+// (idioma, tema, HUD e painéis de rota) no localStorage do WebView2.
 fn webview_data_dir() -> PathBuf {
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
         let dir = PathBuf::from(local_app_data)
@@ -124,7 +127,7 @@ fn webview_data_dir() -> PathBuf {
     std::env::temp_dir().join("ZwiftANT-WebView2")
 }
 
-pub const WINDOW_TITLE: &str = "ZwiftANT — Virtual Shifting";
+pub const WINDOW_TITLE: &str = "TrainerShift — Virtual Shifting";
 
 /// Oculta a janela de console preta se o executável foi aberto por duplo clique no Explorer.
 pub fn hide_console_if_standalone() {
@@ -132,7 +135,7 @@ pub fn hide_console_if_standalone() {
     win_console::hide_owned_console_if_standalone();
 }
 
-/// Abre a janela nativa do ZwiftANT apontando para o servidor HTTP/WebSocket local.
+/// Abre a janela nativa do TrainerShift apontando para o servidor HTTP/WebSocket local.
 /// Bloqueia a thread principal até o usuário fechar a janela e então retorna com segurança.
 pub fn run_desktop_window(ui_port: u16) -> Result<()> {
     hide_console_if_standalone();
@@ -159,7 +162,7 @@ pub fn run_desktop_window(ui_port: u16) -> Result<()> {
 
     let webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_url(&url)
-        .with_initialization_script("window.zwiftAntDesktop = true;")
+        .with_initialization_script("window.trainerShiftDesktop = true;")
         .with_ipc_handler(move |request| {
             if let Some(command) = hud_command(&request.uri().to_string(), ui_port, request.body())
             {
