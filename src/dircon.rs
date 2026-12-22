@@ -553,7 +553,7 @@ fn register_mdns(
         .collect();
     let trimmed_host = host_label.trim_matches('-');
     let host_name = if trimmed_host.is_empty() {
-        "zwift-ant.local.".to_string()
+        "trainershift.local.".to_string()
     } else {
         format!("{}.local.", trimmed_host)
     };

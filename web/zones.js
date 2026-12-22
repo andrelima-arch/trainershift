@@ -36,5 +36,5 @@
 
   const api = { powerZone, hrZone, powerColor, hrColor, createSmoother, POWER_COLORS, HR_COLORS };
   if (typeof module !== "undefined") module.exports = api;
-  else window.zwiftAntZones = api;
+  else window.trainerShiftZones = api;
 })();

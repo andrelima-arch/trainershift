@@ -453,7 +453,7 @@ fn render_topbar(
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            " ZwiftANT",
+            " TrainerShift",
             Style::default().fg(C_TEXT).add_modifier(Modifier::BOLD),
         ),
     ]));

@@ -134,5 +134,5 @@
   <rect x="34" y="424" width="1172" height="48" rx="13" fill="rgba(37, 99, 235, 0.14)" stroke="rgba(56, 189, 248, 0.35)" stroke-width="1.2"/>
   <rect x="48" y="435" width="56" height="26" rx="8" fill="#2563EB"/>
   <text x="76" y="452.5" text-anchor="middle" class="f lbl" fill="#FFFFFF">DICA</text>
-  <text x="118" y="453" class="f tip" fill="#E2E8F0">Sempre escolha o rolo com o ícone de Wi-Fi / Rede (não o ANT+ direto) para o Zwift ativar a Marcha Virtual via ZwiftANT.</text>
+  <text x="118" y="453" class="f tip" fill="#E2E8F0">Sempre escolha o rolo com o ícone de Wi-Fi / Rede (não o ANT+ direto) para o Zwift ativar a Marcha Virtual via TrainerShift.</text>
 </svg>

@@ -1,6 +1,8 @@
-# ZwiftANT
+# TrainerShift
 
-[Ler em Português (PT-BR)](README.pt-BR.md) · [Download `zwift-ant.exe`](https://github.com/andrelima-arch/zwift-ant/releases/latest) · [Simulator Preview](https://andrelima-arch.github.io/zwift-ant/demo/)
+**Easy virtual shifting for ANT+ FE-C trainers. Works with Zwift.** *(formerly ZwiftANT)*
+
+[Ler em Português (PT-BR)](README.pt-BR.md) · [Download `trainershift.exe`](https://github.com/andrelima-arch/trainershift/releases/latest) · [Simulator Preview](https://andrelima-arch.github.io/trainershift/demo/)
 
 Use **Zwift's 24 native virtual gears** on any **ANT+ FE-C smart trainer** on Windows — single portable executable, 100% local, no installer.
 
@@ -8,7 +10,7 @@ Use **Zwift's 24 native virtual gears** on any **ANT+ FE-C smart trainer** on Wi
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/cockpit-en-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/images/cockpit-en-light.png">
-    <img alt="ZwiftANT Desktop Cockpit" src="docs/images/cockpit-en-light.png" width="100%">
+    <img alt="TrainerShift Desktop Cockpit" src="docs/images/cockpit-en-light.png" width="100%">
   </picture>
 </p>
 
@@ -23,7 +25,7 @@ Use **Zwift's 24 native virtual gears** on any **ANT+ FE-C smart trainer** on Wi
 
 ## What You Get
 
-- **24 virtual gears on an ANT+ trainer:** ZwiftANT appears in Zwift as a Wi-Fi trainer and turns gear + road grade into trainer resistance.
+- **24 virtual gears on an ANT+ trainer:** TrainerShift appears in Zwift as a Wi-Fi trainer and turns gear + road grade into trainer resistance.
 - **Shift your way:** Zwift Play / Click in the game, the on-screen buttons, or, with Zwift in front, `]` / `[`, a page-turner remote or a gamepad (RB / LB).
 - **Windows HUD:** a metrics bar plus Map, Elevation and Climb panels that follow your Zwift route, climbs included.
 - **Training zones:** power and heart rate coloured by zone, as on a bike computer.
@@ -32,28 +34,28 @@ Use **Zwift's 24 native virtual gears** on any **ANT+ FE-C smart trainer** on Wi
 
 ## Quick Start (3 Steps)
 
-1. **Download & launch:** put [`zwift-ant.exe`](https://github.com/andrelima-arch/zwift-ant/releases/latest) in its own folder (e.g. `C:\ZwiftANT\`), plug in your ANT+ USB dongle, double-click `zwift-ant.exe`, and spin the pedals until **ANT+ USB** and **Smart Trainer FE-C** turn green.
+1. **Download & launch:** put [`trainershift.exe`](https://github.com/andrelima-arch/trainershift/releases/latest) in its own folder (e.g. `C:\TrainerShift\`), plug in your ANT+ USB dongle, double-click `trainershift.exe`, and spin the pedals until **ANT+ USB** and **Smart Trainer FE-C** turn green.
    - *Windows SmartScreen notice:* unsigned open-source binary — click **More info → Run anyway** (or verify `SHA256SUMS.txt`).
 2. **Pair in Zwift:** open **Paired Devices** and select **`KICKR CORE 0001`** with the **Wi-Fi / Network** icon for **Power**, **Cadence**, and **Controllable** (and optionally **Heart Rate**). Pair **Zwift Play / Click** directly inside Zwift **Controls**.
-3. **Ride & shift:** shift gears `1–24` with Zwift Play / Click, `←` / `→` in the ZwiftANT window, or `]` / `[` with Zwift in front. Leave your bike chain in one quiet gear and adjust **Gear Ratio Factor** (`0.25×`–`4.00×`) so gear `11` feels neutral on flat roads.
+3. **Ride & shift:** shift gears `1–24` with Zwift Play / Click, `←` / `→` in the TrainerShift window, or `]` / `[` with Zwift in front. Leave your bike chain in one quiet gear and adjust **Gear Ratio Factor** (`0.25×`–`4.00×`) so gear `11` feels neutral on flat roads.
 
 ---
 
 ## Windows HUD & Route Panels
 
 <p align="center">
-  <img alt="ZwiftANT HUD bar with the Map, Elevation and Climb panels on Road to Sky" src="docs/images/hud-en.png" width="100%">
+  <img alt="TrainerShift HUD bar with the Map, Elevation and Climb panels on Road to Sky" src="docs/images/hud-en.png" width="100%">
 </p>
 
 - **Metrics bar:** power, cadence, heart rate, gear, grade and W/kg. Click **Show HUD** on the telemetry card, then pick the layout, metrics and opacity in **Settings → HUD**. With training zones on, power, W/kg and heart rate take the zone colour.
 - **Route panels:** turn on **Map**, **Elevation** and **Climb** separately in **Settings → Route · HUD**. Expand each panel's options for fields, size, opacity and map zoom.
-- **Placement:** drag the bar or any panel. **Lock position** passes clicks through to the game. The HUD stays up when ZwiftANT is minimized, **Hide HUD** closes it, and showing it again in the same session restores its last position. Preferences are saved automatically.
-- If exclusive fullscreen covers the HUD, use windowed or borderless mode. Metrics from sensors paired directly with MyWhoosh may be unavailable to ZwiftANT.
+- **Placement:** drag the bar or any panel. **Lock position** passes clicks through to the game. The HUD stays up when TrainerShift is minimized, **Hide HUD** closes it, and showing it again in the same session restores its last position. Preferences are saved automatically.
+- If exclusive fullscreen covers the HUD, use windowed or borderless mode. Metrics from sensors paired directly with MyWhoosh may be unavailable to TrainerShift.
 
 <details>
 <summary><strong>How the route and climbs are found</strong></summary>
 
-- **Source:** Zwift's own log, in `%LOCALAPPDATA%/Zwift/logs` on current builds or `Documents/Zwift/Logs` on older ones (the most recently written wins). For a custom location, set `ZWIFTANT_ZWIFT_DIR` to the folder containing `Logs`. No screen capture and no trainer commands are involved.
+- **Source:** Zwift's own log, in `%LOCALAPPDATA%/Zwift/logs` on current builds or `Documents/Zwift/Logs` on older ones (the most recently written wins). For a custom location, set `TRAINERSHIFT_ZWIFT_DIR` to the folder containing `Logs`. No screen capture and no trainer commands are involved.
 - **Route:** recognised when you pick it in Zwift (by its route hash), so the panels show it during the lead-in. Checkpoint 1 is the start line and laps are counted. A known route stays on screen when you stop and clears when the ride ends.
 - **Position:** between checkpoints, a power model calibrated on the real checkpoint spacing. Turns, stops and drafting can still affect accuracy.
 - **Route changes:** if you switch routes mid-ride, join another rider or the route is switched off (a U-turn, for example), the panels follow straight away, show "Heading to the route" instead of a lead-in, and switch to any route whose checkpoints start arriving. Joining a pace partner (or any rider) on another route shows the new route and your position on it at once, from the checkpoint Zwift logs for the drop-in.
@@ -96,13 +98,13 @@ The **Logs** tab shows, for the last 30 s, ANT+ packet loss and received rate fo
 
 ### Architecture
 
-ZwiftANT reads your ANT+ FE-C trainer (and optional ANT+ HRM on Channel 1) over USB, translates virtual gear ratios + road grade into trainer resistance, and advertises a local Direct Connect trainer (`_wahoo-fitness-tnp._tcp.local.`) for Zwift.
+TrainerShift reads your ANT+ FE-C trainer (and optional ANT+ HRM on Channel 1) over USB, translates virtual gear ratios + road grade into trainer resistance, and advertises a local Direct Connect trainer (`_wahoo-fitness-tnp._tcp.local.`) for Zwift.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-en-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/images/architecture-en-light.svg">
-    <img alt="ZwiftANT Architecture" src="docs/images/architecture-en-light.svg" width="100%">
+    <img alt="TrainerShift Architecture" src="docs/images/architecture-en-light.svg" width="100%">
   </picture>
 </p>
 
@@ -121,19 +123,20 @@ ZwiftANT reads your ANT+ FE-C trainer (and optional ANT+ HRM on Channel 1) over 
 <details>
 <summary><strong>Settings, automatic workout logs &amp; CLI modes</strong></summary>
 
-- **Portable storage:** `zwift-ant.json` and `logs/` are saved in the same folder as `zwift-ant.exe`.
+- **Portable storage:** `trainershift.json` and `logs/` are saved in the same folder as `trainershift.exe`.
+- **Upgrading from ZwiftANT (v0.3.0 or older):** put `trainershift.exe` in the same folder as the old `zwift-ant.exe`. Your `zwift-ant.json` settings are imported on first launch and `logs/` keeps working; then you can delete the old `.exe`.
 - **Automatic logs:** every launch automatically records a session log in `logs/treino_YYYYMMDD_HHMMSS.jsonl` (toggle/split manually with `L`).
 - **Live Settings (⚙️ or `,`):**
   - `min_grade_pct` / `max_grade_pct` (applied live; default `-10%` to `+16%`)
   - `preferred_ant_device_id` / `preferred_hrm_device_id` (`0` = auto; applies on restart)
   - `advertised_name` (default `"KICKR CORE 0001"`; applies on restart)
   - `global_shift` (applied live): shift gears while Zwift or MyWhoosh is in front. `]` / `[` by default, or any key you press in Settings (a page-turner or media remote works too), and RB / LB on an Xbox-compatible (XInput) gamepad. The shift keys are kept from the game only when they change gear; elsewhere they type normally. Gamepad buttons still reach the game.
-  - See [`zwift-ant.example.json`](zwift-ant.example.json) for all fields.
+  - See [`trainershift.example.json`](trainershift.example.json) for all fields.
 - **Run modes:**
   ```powershell
-  .\zwift-ant.exe            # Default: native desktop window (WebView2)
-  .\zwift-ant.exe --tui      # Terminal interface (TUI)
-  .\zwift-ant.exe --headless # Terminal logs + local web UI at http://127.0.0.1:7878
+  .\trainershift.exe            # Default: native desktop window (WebView2)
+  .\trainershift.exe --tui      # Terminal interface (TUI)
+  .\trainershift.exe --headless # Terminal logs + local web UI at http://127.0.0.1:7878
   ```
 
 </details>
@@ -152,7 +155,7 @@ cargo clippy --all-targets -- -D warnings
 node scripts/build-pages.mjs
 node scripts/capture-docs.mjs
 
-# Standardized release package -> dist/ (zwift-ant.exe, portable/, .zip, SHA256SUMS.txt)
+# Standardized release package -> dist/ (trainershift.exe, portable/, .zip, SHA256SUMS.txt)
 .\scripts\build-release.ps1
 ```
 

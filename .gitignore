@@ -5,7 +5,8 @@
 /logs/
 *.jsonl
 
-# Configuração local do usuário (use zwift-ant.example.json como modelo)
+# Configuração local do usuário (use trainershift.example.json como modelo)
+/trainershift.json
 /zwift-ant.json
 
 # Saída local temporária do build do GitHub Pages e do release padronizado

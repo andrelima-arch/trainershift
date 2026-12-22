@@ -1,6 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>ZwiftANT HUD</title>
+<title>TrainerShift HUD</title>
 <style>
   body { margin:0; overflow:hidden; user-select:none; cursor:move;
     font:600 11px "Segoe UI",sans-serif; color:#dee8f0; text-shadow:0 1px 4px #000; }
@@ -29,7 +29,7 @@
   const cells = [...panel.children];
   let locked = false;
   let labels = [];
-  const zones = window.zwiftAntZones;
+  const zones = window.trainerShiftZones;
   const smooth = zones?.createSmoother(3);
   let lastFit;
   function fit() {

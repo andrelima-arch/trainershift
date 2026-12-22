@@ -26,7 +26,7 @@ function mount(options) {
     window: {
       ipc: { postMessage: message => messages.push(JSON.parse(message)) },
       addEventListener() {},
-      zwiftAntZones: zones,
+      trainerShiftZones: zones,
     },
     ResizeObserver: class {
       constructor(callback) { main.resize = callback; }

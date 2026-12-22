@@ -1,6 +1,6 @@
 /* ==========================================================================
-   ZwiftANT — Simulador 100% Browser (Pure JS Port de src/physics.rs)
-   Fornece `window.ZWIFTANT_DEMO_BACKEND` consumido por `web/app.js`.
+   TrainerShift — Simulador 100% Browser (Pure JS Port de src/physics.rs)
+   Fornece `window.TRAINERSHIFT_DEMO_BACKEND` consumido por `web/app.js`.
    ========================================================================== */
 
 (function () {
@@ -134,7 +134,7 @@
       platform_mode: "zwift",
       mywhoosh_shift_mode: "myshift",
       mywhoosh_dircon_enabled: true,
-      mywhoosh_obc_name: "ZwiftANT Play",
+      mywhoosh_obc_name: "TrainerShift Play",
       gear_factor: 1.0,
       control_mode: "simulation_grade",
       simulator_mode: true,
@@ -175,7 +175,7 @@
       ble_controller_error: null,
     },
     mywhoosh: {
-      obc_advertised_name: "ZwiftANT Play",
+      obc_advertised_name: "TrainerShift Play",
       obc_port: 0,
       obc_connected: false,
       obc_app_name: null,
@@ -581,7 +581,7 @@
     return snap;
   }
 
-  window.ZWIFTANT_DEMO_BACKEND = {
+  window.TRAINERSHIFT_DEMO_BACKEND = {
     getState: () => cloneSnapshot(),
     getLogs: () => state.logs.slice(),
     post: handlePost,
@@ -605,7 +605,7 @@
   const DEMO_COPY = {
     en: {
       badge: "SIMULATION PREVIEW",
-      hint: "Browser preview only (no real trainer/HRM) — download zwift-ant.exe to ride:",
+      hint: "Browser preview only (no real trainer/HRM) — download trainershift.exe to ride:",
       flat: "Flat 0%",
       rolling: "Rolling",
       climb: "Climb +6%",
@@ -616,7 +616,7 @@
     },
     pt: {
       badge: "PRÉVIA SIMULADA",
-      hint: "Apenas simulação (não conecta hardware real) — baixe o zwift-ant.exe para pedalar:",
+      hint: "Apenas simulação (não conecta hardware real) — baixe o trainershift.exe para pedalar:",
       flat: "Plano 0%",
       rolling: "Ondulado",
       climb: "Subida +6%",
@@ -652,7 +652,7 @@
           <button type="button" class="demo-course-btn" data-course="descent"></button>
         </div>
         <div class="demo-nav-links">
-          <a id="demoDownloadLink" class="soft-action-btn demo-nav-link" href="https://github.com/andrelima-arch/zwift-ant/releases/latest/download/zwift-ant.exe" rel="noopener noreferrer"></a>
+          <a id="demoDownloadLink" class="soft-action-btn demo-nav-link" href="https://github.com/andrelima-arch/trainershift/releases/latest/download/trainershift.exe" rel="noopener noreferrer"></a>
           <a id="demoHomeLink" class="soft-action-btn btn-muted demo-nav-link" href="../"></a>
         </div>
       </div>
@@ -681,7 +681,7 @@
         section.querySelectorAll(".demo-course-btn").forEach((b) => {
           b.classList.toggle("active", b === btn);
         });
-        window.ZWIFTANT_DEMO_BACKEND.setCourseProfile(nextCourse);
+        window.TRAINERSHIFT_DEMO_BACKEND.setCourseProfile(nextCourse);
         btn.blur();
       });
     });

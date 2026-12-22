@@ -1,4 +1,4 @@
-# AGENTS.md — Padrões de Engenharia, PR, Release e Deploy do ZwiftANT
+# AGENTS.md — Padrões de Engenharia, PR, Release e Deploy do TrainerShift
 
 Este arquivo define os padrões obrigatórios do repositório. Todo agente de IA e contribuidor deve segui-lo integralmente em cada tarefa.
 
@@ -19,10 +19,10 @@ Este arquivo define os padrões obrigatórios do repositório. Todo agente de IA
      O script confere a base com `origin/main`, roda `scripts/check.ps1` (as mesmas verificações do CI), faz push, abre o PR contra `main` se não existir, marca o commit com o status `local-checks`, **faz o merge** (só se o head do PR for o commit validado) e atualiza a `main` local. Não esperar o CI do GitHub para mergear (salvo se o usuário pedir explicitamente para pausar em revisão ou houver bloqueio real).
    - O `ci.yml` roda apenas após o merge em `main` (rede de segurança) ou via `workflow_dispatch`. Se ele falhar na `main`, corrigir imediatamente em um novo PR.
    - Após o merge, **sempre atualizar a `main` local** (`git pull --ff-only origin main` no checkout principal; o `ship.ps1` já faz isso) para evitar arquivos ou binários locais desatualizados.
-   - Logo em seguida, **sempre gerar o arquivo local** rodando `.\scripts\build-release.ps1` no checkout principal atualizado (o `ship.ps1` já faz isso, exceto com `-NoBuild`), para que `dist\zwift-ant.exe` (e `dist\portable\`) reflitam exatamente a `main` mergeada. Vale para todo merge, não só para releases.
-     - O script preserva os dados do usuário em `dist\` e `dist\portable\` (`zwift-ant.json` e `logs\`); nunca apagar essas pastas manualmente.
-     - Se o `zwift-ant.exe` de `dist\` estiver aberto, o build falha ao limpar a pasta: avisar o usuário para fechar o app (nunca encerrar o processo dele sem pedir) e rodar o build de novo.
-     - Informar no fim da tarefa o caminho e o horário do `dist\zwift-ant.exe` gerado.
+   - Logo em seguida, **sempre gerar o arquivo local** rodando `.\scripts\build-release.ps1` no checkout principal atualizado (o `ship.ps1` já faz isso, exceto com `-NoBuild`), para que `dist\trainershift.exe` (e `dist\portable\`) reflitam exatamente a `main` mergeada. Vale para todo merge, não só para releases.
+     - O script preserva os dados do usuário em `dist\` e `dist\portable\` (`trainershift.json`, o antigo `zwift-ant.json` e `logs\`); nunca apagar essas pastas manualmente.
+     - Se o `trainershift.exe` de `dist\` estiver aberto, o build falha ao limpar a pasta: avisar o usuário para fechar o app (nunca encerrar o processo dele sem pedir) e rodar o build de novo.
+     - Informar no fim da tarefa o caminho e o horário do `dist\trainershift.exe` gerado.
    - Nunca abandonar um PR aberto sem concluir o merge e a sincronização da `main`.
 
 ---
@@ -42,12 +42,12 @@ Os scripts em `scripts/` são a **única fonte de verdade** tanto para builds lo
   .\scripts\build-release.ps1
   ```
   Executa `cargo test` + `cargo build --release` (LTO + strip) e gera a saída padronizada em `dist/` (mesma estrutura publicada no GitHub Releases):
-  - `dist/zwift-ant.exe`
-  - `dist/portable/` (`zwift-ant.exe`, `zwift-ant.example.json`, `LICENSE`)
-  - `dist/zwift-ant-vX.Y.Z-windows-x64.zip`
+  - `dist/trainershift.exe`
+  - `dist/portable/` (`trainershift.exe`, `trainershift.example.json`, `LICENSE`)
+  - `dist/trainershift-vX.Y.Z-windows-x64.zip`
   - `dist/SHA256SUMS.txt`
 
-  Configurações e logs do usuário (`zwift-ant.json` e `logs/`) em `dist/` e `dist/portable/` são mantidos entre builds e nunca entram no `.zip`.
+  Configurações e logs do usuário (`trainershift.json` e `logs/`) em `dist/` e `dist/portable/` são mantidos entre builds e nunca entram no `.zip`.
 
 - **Sequência completa de Deploy (GitHub Pages + GitHub Release + artefato local):**
   1. Rodar `.\scripts\prepare-release.ps1 -Version X.Y.Z` na branch do PR.
@@ -56,7 +56,7 @@ Os scripts em `scripts/` são a **única fonte de verdade** tanto para builds lo
   3. Atualizar a `main` local (`git pull --ff-only origin main`).
   4. Criar e enviar a tag anotada `vX.Y.Z` apontando para o commit já mergeado em `main`:
      ```powershell
-     git tag -a vX.Y.Z -m "ZwiftANT vX.Y.Z"
+     git tag -a vX.Y.Z -m "TrainerShift vX.Y.Z"
      git push origin vX.Y.Z
      ```
      - A tag `v*` dispara automaticamente o **GitHub Release** (`.github/workflows/release.yml`), que usa `.\scripts\build-release.ps1 -Version "${{ github.ref_name }}" -CheckTagMatch`.
@@ -83,7 +83,7 @@ Sempre incluir testes automatizados cobrindo edge cases para qualquer bug corrig
 
 ---
 
-## 4. Invariantes técnicos do ZwiftANT (não regredir)
+## 4. Invariantes técnicos do TrainerShift (não regredir)
 
 - **Escopo:** apenas Simulação + Marcha Virtual (24 marchas) para rolos ANT+ FE-C; modo ERG e rolos somente Bluetooth estão fora de escopo.
 - **Potência ANT+ FE-C (Page `0x19`) — anti-*sticky watts*:**
@@ -96,6 +96,9 @@ Sempre incluir testes automatizados cobrindo edge cases para qualquer bug corrig
 - **Log automático por abertura:**
   - `Bridge::start` deve iniciar automaticamente 1 arquivo `.jsonl` único por abertura em `logs/` (com `flush` imediato em eventos e `raw_power` + `hrm_connected` nas amostras), finalizando com `session_end` ao encerrar.
 - **Site GitHub Pages e UI embutida:**
-  - O GitHub Pages publica apenas a landing page + prévia simulada (`/demo/`, claramente identificada como simulação sem hardware real). O app real roda localmente via `zwift-ant.exe` (janela desktop WebView2 ou `127.0.0.1:7878` no `--headless`), mantendo CORS/WS restritos a loopback em `src/web.rs`.
+  - O GitHub Pages publica apenas a landing page + prévia simulada (`/demo/`, claramente identificada como simulação sem hardware real). O app real roda localmente via `trainershift.exe` (janela desktop WebView2 ou `127.0.0.1:7878` no `--headless`), mantendo CORS/WS restritos a loopback em `src/web.rs`.
+- **Compatibilidade com o nome antigo (ZwiftANT, até a v0.3.0):**
+  - Não renomear identificadores que guardam estado do usuário: chaves `zwiftant-*` do `localStorage`, pasta `%LOCALAPPDATA%\ZwiftANT` do WebView2, mutex de instância única e prefixo do ID OpenBikeControl.
+  - `AppConfig::load` deve continuar importando `zwift-ant.json` quando `trainershift.json` não existir, sem apagar o original.
 - **Privacidade / higiene do repositório:**
-  - Nunca commitar `/target/`, `/dist/`, `/_site/`, `/logs/`, `*.jsonl`, `/zwift-ant.json` ou caminhos pessoais/segredos.
+  - Nunca commitar `/target/`, `/dist/`, `/_site/`, `/logs/`, `*.jsonl`, `/trainershift.json`, `/zwift-ant.json` ou caminhos pessoais/segredos.

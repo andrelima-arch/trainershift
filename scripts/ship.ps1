@@ -118,7 +118,7 @@ try {
         # Os testes ja rodaram no check.ps1 sobre a mesma arvore mergeada.
         Write-Host "==> Gerando dist\ na main atualizada..." -ForegroundColor Cyan
         & (Join-Path $mainPath "scripts\build-release.ps1") -SkipTests
-        $exe = Get-Item (Join-Path $mainPath "dist\zwift-ant.exe")
+        $exe = Get-Item (Join-Path $mainPath "dist\trainershift.exe")
         Write-Host "    $($exe.FullName) ($($exe.LastWriteTime))" -ForegroundColor DarkGray
     }
 

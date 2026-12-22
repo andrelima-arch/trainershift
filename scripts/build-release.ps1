@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
-    Compila e empacota o release padronizado do ZwiftANT para Windows (x64).
+    Compila e empacota o release padronizado do TrainerShift para Windows (x64).
 .DESCRIPTION
     Unica fonte de verdade para gerar os artefatos de release tanto localmente quanto
     no GitHub Actions (.github/workflows/release.yml).
 
     Saida padronizada em dist/ (ou -OutDir):
-      - dist/zwift-ant.exe
-      - dist/zwift-ant-<versao>-windows-x64.zip
+      - dist/trainershift.exe
+      - dist/trainershift-<versao>-windows-x64.zip
       - dist/SHA256SUMS.txt
       - dist/portable/  (pasta pronta para executar localmente)
 #>
@@ -60,7 +60,7 @@ try {
         throw "cargo build --release falhou com codigo $LASTEXITCODE."
     }
 
-    $exeSrc = Join-Path $repoRoot "target\release\zwift-ant.exe"
+    $exeSrc = Join-Path $repoRoot "target\release\trainershift.exe"
     if (-not (Test-Path $exeSrc)) {
         throw "Binario compilado nao encontrado em $exeSrc."
     }
@@ -72,8 +72,9 @@ try {
     }
 
     # Dados do usuario (config e logs de treino) gravados ao lado do exe sobrevivem ao build.
-    $userData = @("zwift-ant.json", "logs")
-    $keepDir = Join-Path ([System.IO.Path]::GetTempPath()) ("zwift-ant-keep-" + [guid]::NewGuid().ToString("N"))
+    # zwift-ant.json: nome ate a v0.3.0, importado pelo app na primeira abertura.
+    $userData = @("trainershift.json", "zwift-ant.json", "logs")
+    $keepDir = Join-Path ([System.IO.Path]::GetTempPath()) ("trainershift-keep-" + [guid]::NewGuid().ToString("N"))
     $kept = @()
     function Restore-UserData {
         foreach ($item in $kept) {
@@ -104,20 +105,20 @@ try {
             Remove-Item -Path $outPath -Recurse -Force
         } catch {
             Restore-UserData
-            throw "Nao foi possivel limpar '$outPath' (feche qualquer zwift-ant.exe em execucao nessa pasta e tente novamente; configuracoes e logs foram mantidos): $($_.Exception.Message)"
+            throw "Nao foi possivel limpar '$outPath' (feche qualquer trainershift.exe ou zwift-ant.exe em execucao nessa pasta e tente novamente; configuracoes e logs foram mantidos): $($_.Exception.Message)"
         }
     }
 
     $portableDir = Join-Path $outPath "portable"
     New-Item -ItemType Directory -Path $portableDir -Force | Out-Null
 
-    $exeOut = Join-Path $outPath "zwift-ant.exe"
+    $exeOut = Join-Path $outPath "trainershift.exe"
     Copy-Item -Path $exeSrc -Destination $exeOut -Force
-    Copy-Item -Path $exeSrc -Destination (Join-Path $portableDir "zwift-ant.exe") -Force
-    Copy-Item -Path (Join-Path $repoRoot "zwift-ant.example.json") -Destination (Join-Path $portableDir "zwift-ant.example.json") -Force
+    Copy-Item -Path $exeSrc -Destination (Join-Path $portableDir "trainershift.exe") -Force
+    Copy-Item -Path (Join-Path $repoRoot "trainershift.example.json") -Destination (Join-Path $portableDir "trainershift.example.json") -Force
     Copy-Item -Path (Join-Path $repoRoot "LICENSE") -Destination (Join-Path $portableDir "LICENSE") -Force
 
-    $zipName = "zwift-ant-$tag-windows-x64.zip"
+    $zipName = "trainershift-$tag-windows-x64.zip"
     $zipPath = Join-Path $outPath $zipName
     Compress-Archive -Path (Join-Path $portableDir "*") -DestinationPath $zipPath -Force
 
@@ -131,7 +132,7 @@ try {
     $exeHash = (Get-FileHash -Path $exeOut -Algorithm SHA256).Hash.ToLowerInvariant()
     $zipHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $checksumsPath = Join-Path $outPath "SHA256SUMS.txt"
-    $checksumContent = "$exeHash  zwift-ant.exe`n$zipHash  $zipName`n"
+    $checksumContent = "$exeHash  trainershift.exe`n$zipHash  $zipName`n"
     [System.IO.File]::WriteAllText($checksumsPath, $checksumContent, [System.Text.UTF8Encoding]::new($false))
 
     Write-Host ""

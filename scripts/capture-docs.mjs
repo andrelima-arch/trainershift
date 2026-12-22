@@ -6,7 +6,7 @@
 //   node scripts/capture-docs.mjs hud,signal
 //
 // Sets: cockpit, step1, step3, signal (Logs tab) and hud (HUD bar + route panels).
-// Set ZWIFTANT_BROWSER to use a specific chrome.exe / msedge.exe.
+// Set TRAINERSHIFT_BROWSER to use a specific chrome.exe / msedge.exe.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
@@ -20,14 +20,14 @@ const ONLY = process.argv[2];
 
 function browser() {
   const candidates = [
-    process.env.ZWIFTANT_BROWSER,
+    process.env.TRAINERSHIFT_BROWSER,
     "C:/Program Files/Google/Chrome/Application/chrome.exe",
     "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
     "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
     "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
   ];
   const found = candidates.find((c) => c && existsSync(c));
-  if (!found) throw new Error("Chrome or Edge not found; set ZWIFTANT_BROWSER");
+  if (!found) throw new Error("Chrome or Edge not found; set TRAINERSHIFT_BROWSER");
   return found;
 }
 
@@ -160,7 +160,7 @@ const want = (name) => !ONLY || ONLY.split(",").includes(name);
 
 // Craft a realistic live state on top of the frozen demo and render it.
 const craft = (patch) => `(() => {
-  const s = ZWIFTANT_DEMO_BACKEND.getState();
+  const s = TRAINERSHIFT_DEMO_BACKEND.getState();
   const p = ${JSON.stringify(patch)};
   Object.assign(s.config, p.config || {});
   Object.assign(s.devices, p.devices || {});
@@ -265,7 +265,7 @@ const LIVE = {
   },
 };
 
-const profile = mkdtempSync(path.join(os.tmpdir(), "zwiftant-capture-"));
+const profile = mkdtempSync(path.join(os.tmpdir(), "trainershift-capture-"));
 const chrome = await launch(profile);
 try {
   for (const lang of ["en", "pt"]) {
@@ -375,7 +375,7 @@ try {
       })()`);
       await sleep(2500);
       await p.eval(`(() => {
-        new BroadcastChannel("zwiftant-route").postMessage({ slot: 0, fix: {
+        new BroadcastChannel("trainershift-route").postMessage({ slot: 0, fix: {
           name: "Road to Sky", phase: "route", progress: 0.55, lap: 1, modelled: true,
           power: 241, mass: 86, gear: 6, rate: 0.0003 } });
         return true;

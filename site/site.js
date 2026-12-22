@@ -1,13 +1,13 @@
 const el = (id) => document.getElementById(id);
 
-const REPO_URL = "https://github.com/andrelima-arch/zwift-ant";
-const FALLBACK_EXE_URL = `${REPO_URL}/releases/latest/download/zwift-ant.exe`;
+const REPO_URL = "https://github.com/andrelima-arch/trainershift";
+const FALLBACK_EXE_URL = `${REPO_URL}/releases/latest/download/trainershift.exe`;
 const FALLBACK_CHECKSUMS_URL = `${REPO_URL}/releases/latest/download/SHA256SUMS.txt`;
-const GITHUB_LATEST_API = "https://api.github.com/repos/andrelima-arch/zwift-ant/releases/latest";
+const GITHUB_LATEST_API = "https://api.github.com/repos/andrelima-arch/trainershift/releases/latest";
 
 const I18N = {
   en: {
-    pageTitle: "ZwiftANT — Native Virtual Shifting for ANT+ FE-C Smart Trainers",
+    pageTitle: "TrainerShift — Native Virtual Shifting for ANT+ FE-C Smart Trainers",
     brandSubtitle: "ANT+ FE-C · Virtual Shifting",
     navHow: "How It Works",
     navSetup: "3-Step Setup",
@@ -20,15 +20,15 @@ const I18N = {
     heroTitle: "Native Zwift Virtual Shifting for any ANT+ FE-C Smart Trainer",
     heroLead:
       "Single portable Rust executable that bridges your ANT+ FE-C smart trainer (and optional ANT+ HRM) to Zwift over local Direct Connect — unlocking all 24 virtual gears with Zwift Play, Zwift Click, or keyboard shortcuts.",
-    ctaDownload: "Download zwift-ant.exe",
+    ctaDownload: "Download trainershift.exe",
     ctaDownloadWithVer: (tag) => `Download ${tag} (.exe)`,
     ctaTryDemo: "Try Simulator Preview",
     heroFootnote:
       "All ANT+ FE-C, Direct Connect, and BLE processing runs 100% locally on your PC. Nothing is sent to external servers.",
-    showcaseCaption: "ZwiftANT Cockpit · Live Preview",
+    showcaseCaption: "TrainerShift Cockpit · Live Preview",
     showcaseChip: "24 Virtual Gears · 0.25×–4.00×",
     eyebrowArch: "100% Local Bridge Architecture",
-    titleArch: "How ZwiftANT Works",
+    titleArch: "How TrainerShift Works",
     subArch:
       "Runs alongside Zwift on the same Windows PC. Reads your ANT+ FE-C trainer over USB and exposes a native Direct Connect virtual-shifting trainer on localhost.",
     feat1Title: "Universal ANT+ FE-C + HRM",
@@ -46,9 +46,9 @@ const I18N = {
     eyebrowTutorial: "Quick Start Guide",
     titleTutorial: "Up and Riding in 3 Steps",
     subTutorial: "Portable single binary — no installer, no account, and no cloud services required.",
-    step1Title: "Download, Plug In & Launch ZwiftANT",
+    step1Title: "Download, Plug In & Launch TrainerShift",
     step1Desc:
-      "Place zwift-ant.exe in its own folder (it stores zwift-ant.json and logs/ locally), plug in your ANT+ USB dongle, run the app, and spin the pedals to wake your trainer until ANT+ USB and Smart Trainer FE-C turn green.",
+      "Place trainershift.exe in its own folder (it stores trainershift.json and logs/ locally), plug in your ANT+ USB dongle, run the app, and spin the pedals to wake your trainer until ANT+ USB and Smart Trainer FE-C turn green.",
     step2Title: "Pair the Network Trainer in Zwift",
     step2Desc:
       "In Zwift's Paired Devices screen, select KICKR CORE 0001 with the Wi-Fi / Network icon for Power, Cadence, and Controllable (and optional Heart Rate). Pair Zwift Play / Click directly inside Zwift Controls to keep steering, braking, menus, and the in-game gear HUD.",
@@ -58,25 +58,25 @@ const I18N = {
     eyebrowTry: "Try Before Downloading",
     titleTry: "Interactive Simulator Preview",
     subTry:
-      "Explore the ZwiftANT cockpit right in your browser with simulated power and road gradients. To connect real ANT+ trainers, HRM sensors, and Zwift, simply download and run zwift-ant.exe on Windows.",
+      "Explore the TrainerShift cockpit right in your browser with simulated power and road gradients. To connect real ANT+ trainers, HRM sensors, and Zwift, simply download and run trainershift.exe on Windows.",
     demoChip: "Simulation Only · No Hardware Required",
     demoCardTitle: "Interactive Cockpit Preview",
     demoCardDesc:
-      "Test all 24 virtual gears, Gear Ratio Factor presets and slider, live SVG power curve, road gradients (Flat, Rolling, Climb, Descent), weight settings, and Light/Dark + EN/PT themes using ZwiftANT's exact physics engine in JavaScript.",
+      "Test all 24 virtual gears, Gear Ratio Factor presets and slider, live SVG power curve, road gradients (Flat, Rolling, Climb, Descent), weight settings, and Light/Dark + EN/PT themes using TrainerShift's exact physics engine in JavaScript.",
     demoCardBtn: "Open Simulator Preview",
-    demoCardDownload: "Download zwift-ant.exe to Ride",
+    demoCardDownload: "Download trainershift.exe to Ride",
     eyebrowDownload: "Latest Release",
-    titleDownload: "Download ZwiftANT for Windows",
+    titleDownload: "Download TrainerShift for Windows",
     subDownload:
       "Free and open-source under GPLv3. Direct binaries built automatically via GitHub Actions from public source code.",
     lblReleaseTag: "Current Version",
     linkReleaseNotes: "Release notes ↗",
-    btnDownloadExe: "Download zwift-ant.exe",
+    btnDownloadExe: "Download trainershift.exe",
     btnDownloadZip: "Portable .zip",
     smartScreenTitle: "Windows SmartScreen Notice",
     smartScreenTag: "Unsigned Open-Source Binary",
     smartScreenBody:
-      'Because ZwiftANT is an independent open-source binary without a commercial code-signing certificate, Windows Defender SmartScreen may show "Unknown publisher" on first launch. Click More info → Run anyway, verify the SHA-256 hash against SHA256SUMS.txt, or compile directly from source with cargo build --release.',
+      'Because TrainerShift is an independent open-source binary without a commercial code-signing certificate, Windows Defender SmartScreen may show "Unknown publisher" on first launch. Click More info → Run anyway, verify the SHA-256 hash against SHA256SUMS.txt, or compile directly from source with cargo build --release.',
     btnCopy: "Copy",
     btnCopied: "Copied!",
     eyebrowReqs: "System Requirements & Scope",
@@ -92,11 +92,11 @@ const I18N = {
     footerLicense: "GPLv3 License",
     footerDemo: "Simulator Preview",
     footerDisclaimer:
-      "ZwiftANT is an independent open-source community project and is not affiliated with, endorsed by, or associated with Zwift, Wahoo Fitness, Garmin, or ANT+. All trademarks belong to their respective owners.",
+      "TrainerShift is an independent open-source community project and is not affiliated with, endorsed by, or associated with Zwift, Wahoo Fitness, Garmin, or ANT+. All trademarks belong to their respective owners.",
     heroBadgeFmt: (tag) => `${tag} · Windows 10/11`,
   },
   pt: {
-    pageTitle: "ZwiftANT — Marcha Virtual Nativa para Smart Trainers ANT+ FE-C",
+    pageTitle: "TrainerShift — Marcha Virtual Nativa para Smart Trainers ANT+ FE-C",
     brandSubtitle: "ANT+ FE-C · Marcha Virtual",
     navHow: "Como Funciona",
     navSetup: "Tutorial 3 Passos",
@@ -109,15 +109,15 @@ const I18N = {
     heroTitle: "Marcha Virtual nativa do Zwift em qualquer Smart Trainer ANT+ FE-C",
     heroLead:
       "Executável único e portátil em Rust que conecta seu smart trainer ANT+ FE-C (e cinta cardíaca ANT+ opcional) ao Zwift via Direct Connect local — liberando as 24 marchas virtuais com Zwift Play, Zwift Click ou atalhos de teclado.",
-    ctaDownload: "Baixar zwift-ant.exe",
+    ctaDownload: "Baixar trainershift.exe",
     ctaDownloadWithVer: (tag) => `Baixar ${tag} (.exe)`,
     ctaTryDemo: "Ver Prévia Simulada",
     heroFootnote:
       "Todo o processamento de ANT+ FE-C, Direct Connect e BLE roda 100% local no seu PC. Nenhum dado sai para servidores externos.",
-    showcaseCaption: "Cockpit ZwiftANT · Prévia ao Vivo",
+    showcaseCaption: "Cockpit TrainerShift · Prévia ao Vivo",
     showcaseChip: "24 Marchas Virtuais · 0.25×–4.00×",
     eyebrowArch: "Arquitetura 100% Local",
-    titleArch: "Como o ZwiftANT Funciona",
+    titleArch: "Como o TrainerShift Funciona",
     subArch:
       "Roda junto com o Zwift no mesmo PC Windows. Lê seu rolo ANT+ FE-C via USB e anuncia um rolo Direct Connect nativo com marcha virtual na rede local.",
     feat1Title: "ANT+ FE-C Universal + HRM",
@@ -135,9 +135,9 @@ const I18N = {
     eyebrowTutorial: "Guia Rápido",
     titleTutorial: "Pronto para Pedalar em 3 Passos",
     subTutorial: "Binário único portátil — sem instalador, sem conta e sem serviços na nuvem.",
-    step1Title: "Baixe, plugue o ANT+ e abra o ZwiftANT",
+    step1Title: "Baixe, plugue o ANT+ e abra o TrainerShift",
     step1Desc:
-      "Coloque o zwift-ant.exe em uma pasta própria (onde ele guarda zwift-ant.json e logs/), plugue seu dongle ANT+ USB, abra o app e dê algumas pedaladas até ANT+ USB e Smart Trainer FE-C ficarem verdes.",
+      "Coloque o trainershift.exe em uma pasta própria (onde ele guarda trainershift.json e logs/), plugue seu dongle ANT+ USB, abra o app e dê algumas pedaladas até ANT+ USB e Smart Trainer FE-C ficarem verdes.",
     step2Title: "Pareie o rolo de rede dentro do Zwift",
     step2Desc:
       "Na tela Dispositivos Pareados do Zwift, selecione KICKR CORE 0001 com o ícone de Wi-Fi / Rede em Potência, Cadência e Controlável (e opcionalmente Cardíaco). Pareie o Zwift Play / Click direto em Controles do Zwift para manter direção, freio, menus e HUD.",
@@ -147,20 +147,20 @@ const I18N = {
     eyebrowTry: "Teste Antes de Baixar",
     titleTry: "Prévia Interativa do Simulador",
     subTry:
-      "Explore o cockpit do ZwiftANT direto no navegador com potência e inclinações simuladas. Para conectar seu rolo ANT+, cinta cardíaca e o Zwift de verdade, basta baixar e abrir o zwift-ant.exe no Windows.",
+      "Explore o cockpit do TrainerShift direto no navegador com potência e inclinações simuladas. Para conectar seu rolo ANT+, cinta cardíaca e o Zwift de verdade, basta baixar e abrir o trainershift.exe no Windows.",
     demoChip: "Apenas Simulação · Não Conecta Hardware Real",
     demoCardTitle: "Prévia Interativa do Cockpit",
     demoCardDesc:
-      "Teste as 24 marchas virtuais, presets e slider de Gear Ratio Factor, curva SVG de potência, perfis de pista (Plano, Ondulado, Subida, Descida), peso e temas Claro/Escuro + EN/PT usando o motor físico exato do ZwiftANT em JavaScript.",
+      "Teste as 24 marchas virtuais, presets e slider de Gear Ratio Factor, curva SVG de potência, perfis de pista (Plano, Ondulado, Subida, Descida), peso e temas Claro/Escuro + EN/PT usando o motor físico exato do TrainerShift em JavaScript.",
     demoCardBtn: "Abrir Prévia Simulada",
-    demoCardDownload: "Baixar zwift-ant.exe para Pedalar",
+    demoCardDownload: "Baixar trainershift.exe para Pedalar",
     eyebrowDownload: "Última Versão",
-    titleDownload: "Baixar ZwiftANT para Windows",
+    titleDownload: "Baixar TrainerShift para Windows",
     subDownload:
       "Gratuito e open-source sob licença GPLv3. Executáveis compilados automaticamente pelo GitHub Actions a partir do código público.",
     lblReleaseTag: "Versão Atual",
     linkReleaseNotes: "Notas da versão ↗",
-    btnDownloadExe: "Baixar zwift-ant.exe",
+    btnDownloadExe: "Baixar trainershift.exe",
     btnDownloadZip: "Pacote .zip portátil",
     smartScreenTitle: "Aviso do Windows SmartScreen",
     smartScreenTag: "Binário Open-Source sem Assinatura Comercial",
@@ -181,7 +181,7 @@ const I18N = {
     footerLicense: "Licença GPLv3",
     footerDemo: "Prévia Simulada",
     footerDisclaimer:
-      "O ZwiftANT é um projeto independente da comunidade, sem afiliação, patrocínio ou vínculo com Zwift, Wahoo Fitness, Garmin ou ANT+. Todas as marcas pertencem aos seus respectivos proprietários.",
+      "O TrainerShift é um projeto independente da comunidade, sem afiliação, patrocínio ou vínculo com Zwift, Wahoo Fitness, Garmin ou ANT+. Todas as marcas pertencem aos seus respectivos proprietários.",
     heroBadgeFmt: (tag) => `${tag} · Windows 10/11`,
   },
 };
@@ -189,11 +189,11 @@ const I18N = {
 let currentLang = "en";
 let currentTheme = "light";
 let releaseMeta = {
-  tag: "v0.3.0",
-  version: "0.3.0",
+  tag: "v0.4.0",
+  version: "0.4.0",
   publishedAt: "",
   exeUrl: FALLBACK_EXE_URL,
-  zipUrl: `${REPO_URL}/releases/download/v0.3.0/zwift-ant-v0.3.0-windows-x64.zip`,
+  zipUrl: `${REPO_URL}/releases/download/v0.4.0/trainershift-v0.4.0-windows-x64.zip`,
   checksumsUrl: FALLBACK_CHECKSUMS_URL,
   releaseUrl: `${REPO_URL}/releases/latest`,
 };
@@ -379,7 +379,7 @@ async function loadReleaseMetadata() {
   const gh = await fetchJsonWithTimeout(GITHUB_LATEST_API, 3500);
   if (gh && typeof gh.tag_name === "string" && isAtLeastVersion(gh.tag_name, releaseMeta.version)) {
     const assets = Array.isArray(gh.assets) ? gh.assets : [];
-    const exeAsset = assets.find((a) => String(a?.name || "").toLowerCase() === "zwift-ant.exe");
+    const exeAsset = assets.find((a) => String(a?.name || "").toLowerCase() === "trainershift.exe");
     const zipAsset = assets.find((a) => String(a?.name || "").toLowerCase().endsWith(".zip"));
     const sumAsset = assets.find((a) => String(a?.name || "").toLowerCase() === "sha256sums.txt");
 

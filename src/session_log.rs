@@ -321,7 +321,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "zwift_ant_session_log_{}_{}_{}",
+            "trainershift_session_log_{}_{}_{}",
             tag,
             std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()

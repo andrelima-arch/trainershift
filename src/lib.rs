@@ -1,4 +1,4 @@
-//! ZwiftANT: ponte ANT+ FE-C para Marcha Virtual nativa no Zwift (via Direct Connect).
+//! TrainerShift: ponte ANT+ FE-C para Marcha Virtual nativa no Zwift (via Direct Connect).
 //!
 //! A lógica fica nesta biblioteca para que testes de integração (`tests/`) e alvos de
 //! fuzz consigam usar os decodificadores de protocolo. O binário (`main.rs`) só monta

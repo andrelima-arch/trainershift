@@ -2,7 +2,7 @@ const el = (id) => document.getElementById(id);
 
 const I18N = {
   pt: {
-    pageTitle: "ZwiftANT — Marcha Virtual",
+    pageTitle: "TrainerShift — Marcha Virtual",
     brandSubtitle: "ANT+ FE-C · Marcha Virtual",
     brandSubtitleMywhoosh: "ANT+ FE-C · MyWhoosh (OpenBikeControl)",
     platformSwitchTitle: "Trocar motor de plataforma (Zwift ou MyWhoosh)",
@@ -17,7 +17,7 @@ const I18N = {
     mwModeLocal: "Marcha Local (24v)",
     mwLblDirconFtms: "Ponte Rolo ANT+",
     mwDirconSwitchTitle:
-      "Desligado: libera o dongle ANT+ USB para o MyWhoosh parear Rolo + Monitor Cardíaco nativamente (recomendado com MyShift). Ligado: ZwiftANT assume o dongle ANT+ e expõe o rolo via DirCon FTMS (necessário para Marcha Local 24v).",
+      "Desligado: libera o dongle ANT+ USB para o MyWhoosh parear Rolo + Monitor Cardíaco nativamente (recomendado com MyShift). Ligado: TrainerShift assume o dongle ANT+ e expõe o rolo via DirCon FTMS (necessário para Marcha Local 24v).",
     antReleasedMywhoosh: "Liberado para o MyWhoosh (pareie Rolo + HRM via ANT+)",
     trainerDirectMywhoosh: "Gerenciado diretamente pelo MyWhoosh (ANT+/BLE)",
     hrmDirectMywhoosh: "Pareie a cinta diretamente no MyWhoosh (ANT+/BLE)",
@@ -210,16 +210,16 @@ const I18N = {
     lblAntHrmId: "ID HRM ANT+ (0 = auto)",
     useCurrentId: (id) => `Usar #${id}`,
     restartNotice:
-      "Alterações de rede ou IDs ANT+ salvas — reinicie o ZwiftANT para aplicar.",
+      "Alterações de rede ou IDs ANT+ salvas — reinicie o TrainerShift para aplicar.",
     btnResetDefaults: "Restaurar padrões",
     btnCancel: "Cancelar",
     gradeLimitsTooltip: (minG, maxG) =>
       `Limites do rolo: ${minG.toFixed(1)}% a +${maxG.toFixed(1)}% (ajuste em Configurações)`,
-    updateBadgeTitle: "Há uma nova versão do ZwiftANT disponível",
+    updateBadgeTitle: "Há uma nova versão do TrainerShift disponível",
     updateAvailable: (v) => `Atualização v${v}`,
   },
   en: {
-    pageTitle: "ZwiftANT — Virtual Shifting",
+    pageTitle: "TrainerShift — Virtual Shifting",
     brandSubtitle: "ANT+ FE-C · Virtual Shifting",
     brandSubtitleMywhoosh: "ANT+ FE-C · MyWhoosh (OpenBikeControl)",
     platformSwitchTitle: "Switch active platform engine (Zwift or MyWhoosh)",
@@ -234,7 +234,7 @@ const I18N = {
     mwModeLocal: "Local Gears (24v)",
     mwLblDirconFtms: "ANT+ Trainer Bridge",
     mwDirconSwitchTitle:
-      "OFF: releases the ANT+ USB dongle so MyWhoosh pairs Trainer + Heart Rate natively (recommended with MyShift). ON: ZwiftANT holds the ANT+ USB dongle and exposes the trainer over DirCon FTMS (required for Local Gears 24v).",
+      "OFF: releases the ANT+ USB dongle so MyWhoosh pairs Trainer + Heart Rate natively (recommended with MyShift). ON: TrainerShift holds the ANT+ USB dongle and exposes the trainer over DirCon FTMS (required for Local Gears 24v).",
     antReleasedMywhoosh: "Released to MyWhoosh (pair Trainer + HRM via ANT+)",
     trainerDirectMywhoosh: "Managed directly by MyWhoosh (ANT+/BLE)",
     hrmDirectMywhoosh: "Pair strap directly in MyWhoosh (ANT+/BLE)",
@@ -427,12 +427,12 @@ const I18N = {
     lblAntHrmId: "ANT+ HRM ID (0 = auto)",
     useCurrentId: (id) => `Use #${id}`,
     restartNotice:
-      "Network or ANT+ ID changes saved — restart ZwiftANT to apply.",
+      "Network or ANT+ ID changes saved — restart TrainerShift to apply.",
     btnResetDefaults: "Reset defaults",
     btnCancel: "Cancel",
     gradeLimitsTooltip: (minG, maxG) =>
       `Trainer limits: ${minG.toFixed(1)}% to +${maxG.toFixed(1)}% (adjust in Settings)`,
-    updateBadgeTitle: "A newer version of ZwiftANT is available",
+    updateBadgeTitle: "A newer version of TrainerShift is available",
     updateAvailable: (v) => `Update v${v}`,
   },
 };
@@ -561,11 +561,11 @@ function setActiveTab(tab) {
 // Comunicação API, WebSocket & Checagem de Versão
 // --------------------------------------------------------------------------
 
-const VERSION_CHECK_URL = "https://andrelima-arch.github.io/zwift-ant/version.json";
-const ALLOWED_RELEASE_URL_PREFIX = "https://github.com/andrelima-arch/zwift-ant/";
+const VERSION_CHECK_URL = "https://andrelima-arch.github.io/trainershift/version.json";
+const ALLOWED_RELEASE_URL_PREFIX = "https://github.com/andrelima-arch/trainershift/";
 
 function getDemoBackend() {
-  return typeof window !== "undefined" && window.ZWIFTANT_DEMO_BACKEND ? window.ZWIFTANT_DEMO_BACKEND : null;
+  return typeof window !== "undefined" && window.TRAINERSHIFT_DEMO_BACKEND ? window.TRAINERSHIFT_DEMO_BACKEND : null;
 }
 
 let activeSocket = null;
@@ -859,7 +859,7 @@ function renderPowerWave(history) {
 
 function render(state) {
   latestState = state;
-  window.zwiftAntState = state;
+  window.trainerShiftState = state;
   if (state?.app_version) {
     maybeCheckForUpdates(state.app_version);
   }
@@ -898,7 +898,7 @@ function render(state) {
     }
     const svcInfo = el("mwServiceInfo");
     if (svcInfo) {
-      const obcName = mywhoosh.obc_advertised_name || config.mywhoosh_obc_name || "ZwiftANT Play";
+      const obcName = mywhoosh.obc_advertised_name || config.mywhoosh_obc_name || "TrainerShift Play";
       svcInfo.textContent = mywhoosh.obc_port ? `${obcName} :${mywhoosh.obc_port}` : obcName;
     }
     const lastAction = el("mwLastAction");
@@ -1201,7 +1201,7 @@ function render(state) {
   const devNetName = el("devNetworkName");
   if (isMywhoosh) {
     if (devNetName) devNetName.textContent = t("devMywhoosh");
-    const obcName = mywhoosh.obc_advertised_name || config.mywhoosh_obc_name || "ZwiftANT Play";
+    const obcName = mywhoosh.obc_advertised_name || config.mywhoosh_obc_name || "TrainerShift Play";
     const ftmsActive = Boolean(mywhoosh.dircon_ftms_active);
     if (mywhoosh.obc_connected) {
       setDot("dotZwift", "ok");
@@ -1749,7 +1749,7 @@ el("btnCopyLogs").addEventListener("click", async () => {
 });
 
 // Zonas de treino: só cor (barra no card + selo Zn), como num ciclocomputador.
-const zoneSmoother = window.zwiftAntZones?.createSmoother(3);
+const zoneSmoother = window.trainerShiftZones?.createSmoother(3);
 
 function paintZone(valueId, tagId, zone, color) {
   const tile = el(valueId)?.closest(".metric-tile");
@@ -1766,7 +1766,7 @@ function paintZone(valueId, tagId, zone, color) {
 }
 
 function paintZones(state) {
-  const zones = window.zwiftAntZones;
+  const zones = window.trainerShiftZones;
   if (!zones || !zoneSmoother) return;
   const cfg = state.config || {};
   const tel = state.telemetry || {};
@@ -2048,7 +2048,7 @@ window.addEventListener("keydown", (e) => {
 });
 
 // Inicialização
-if (window.zwiftAntDesktop && window.ipc) {
+if (window.trainerShiftDesktop && window.ipc) {
   const button = el("btnHud");
   const settings = el("hudSettings");
   const fields = [...settings.querySelectorAll('input[type="checkbox"]:not(#hudLocked)')];

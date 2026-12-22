@@ -529,7 +529,7 @@ fn register_obc_mdns(
         ("id", id.as_str()),
         ("name", instance_name),
         ("service-uuids", OBC_SERVICE_UUID),
-        ("manufacturer", "ZwiftANT"),
+        ("manufacturer", "TrainerShift"),
         ("model", "ZwiftPlayBridge"),
     ];
 
@@ -559,7 +559,7 @@ fn register_obc_mdns(
         .collect();
     let trimmed_host = host_label.trim_matches('-');
     let host_name = if trimmed_host.is_empty() {
-        "zwiftant-obc.local.".to_string()
+        "trainershift-obc.local.".to_string()
     } else {
         format!("{}-obc.local.", trimmed_host)
     };
@@ -582,6 +582,7 @@ fn register_obc_mdns(
     Ok((ObcMdnsAdvertiser::MdnsSd(mdns), "mdns-sd"))
 }
 
+// O prefixo antigo faz parte do ID que o MyWhoosh já conhece; trocar exigiria parear de novo.
 fn stable_device_id(instance_name: &str) -> String {
     let mut hash: u32 = 0x811C_9DC5;
     for b in instance_name.as_bytes() {
@@ -848,7 +849,7 @@ mod tests {
         }));
 
         let handle = start_openbikecontrol_server(
-            "ZwiftANT Play Test".into(),
+            "TrainerShift Play Test".into(),
             ev_tx,
             out_tx.clone(),
             status,
@@ -946,7 +947,7 @@ mod tests {
         }));
 
         let handle = start_openbikecontrol_server(
-            "ZwiftANT Play Reconnect".into(),
+            "TrainerShift Play Reconnect".into(),
             ev_tx,
             out_tx,
             status,
@@ -995,7 +996,7 @@ mod tests {
         let status = Arc::new(RwLock::new(ObcDeviceStatus::default()));
 
         let handle = start_openbikecontrol_server(
-            "ZwiftANT Play Bridge".into(),
+            "TrainerShift Play Bridge".into(),
             ev_tx,
             out_tx,
             status,
