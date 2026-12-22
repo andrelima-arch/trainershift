@@ -1688,7 +1688,7 @@ kbd {
   width: 100%;
   max-width: 520px;
   max-height: 90vh;
-  overflow-y: auto;
+  overflow: hidden;
   padding: 20px 22px;
   gap: 14px;
   box-shadow:
@@ -1793,7 +1793,38 @@ kbd {
 }
 #btnHud { white-space: nowrap; }
 
+.settings-tabs {
+  flex-shrink: 0;
+}
+
+.settings-tabs .seg-pill {
+  padding-inline: 6px;
+}
+
+.settings-tabs .seg-pill:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: 1px;
+}
+
 .settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+}
+
+/* Altura fixa: o diálogo não muda de tamanho ao trocar de aba. */
+.settings-panels {
+  flex: 0 1 316px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  /* Espaço para as sombras não serem cortadas pela área de rolagem. */
+  margin-inline: -14px;
+  padding: 4px 14px 14px;
+}
+
+.settings-panel {
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -1959,6 +1990,7 @@ kbd {
 }
 
 .settings-footer-right {
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 8px;

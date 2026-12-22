@@ -209,3 +209,39 @@ test("zone settings exist in the page and are translated", () => {
   assert.match(config, /pub ftp_w: u16/);
   assert.match(config, /pub max_hr_bpm: u8/);
 });
+
+test("settings are split into tabs without losing any field", () => {
+  const index = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../web/app.js", import.meta.url), "utf8");
+  const tabs = [...index.matchAll(/data-settings-tab="(\w+)" aria-controls="(\w+)"/g)];
+  const panels = index.split(/(?=<div id="setPanel)/).slice(1);
+  assert.deepEqual(tabs.map((m) => m[1]), ["trainer", "zones", "shifting", "hud", "connection"]);
+  const fields = {
+    trainer: ["setMinGrade", "setMaxGrade", "gradePresetRow"],
+    zones: ["setFtp", "setMaxHr"],
+    shifting: ["gsKeyboard", "gsUpKey", "gsPadDown", "gsStatus"],
+    hud: ["hudSettings", "hudLayout", "hudAlpha"],
+    connection: ["setAdvertisedName", "setAntTrainerId", "setAntHrmId"],
+  };
+  assert.equal(panels.length, tabs.length);
+  tabs.forEach(([, name, panelId], i) => {
+    assert.ok(panels[i].startsWith(`<div id="${panelId}"`) && panels[i].includes(`data-settings-panel="${name}"`));
+    for (const id of fields[name]) assert.ok(panels[i].includes(`id="${id}"`), `${name}: ${id}`);
+  });
+  // The HUD tab only appears in the desktop window, which has the HUD.
+  assert.match(index, /id="setTabHud" class="seg-pill hidden"/);
+  for (const key of ["setTabTrainer", "setTabZones", "setTabShifting", "setTabConnection"]) {
+    assert.equal(app.match(new RegExp(`\\b${key}:`, "g"))?.length, 2, key);
+    assert.match(index, new RegExp(`data-i18n="${key}"`), key);
+  }
+
+  const source = app.match(/function settingsTabForKey[\s\S]*?\n}/)[0];
+  const next = runInNewContext(`(${source})`);
+  const visible = ["trainer", "zones", "connection"];
+  assert.equal(next(visible, "zones", "ArrowRight"), "connection");
+  assert.equal(next(visible, "connection", "ArrowRight"), "trainer");
+  assert.equal(next(visible, "trainer", "ArrowLeft"), "connection");
+  assert.equal(next(visible, "zones", "Home"), "trainer");
+  assert.equal(next(visible, "zones", "End"), "connection");
+  assert.equal(next(visible, "zones", "Tab"), null);
+});
