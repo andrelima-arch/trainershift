@@ -96,7 +96,23 @@ const expectedImages = [
   "tutorial-step3-en-dark.png",
   "tutorial-step3-pt-light.png",
   "tutorial-step3-pt-dark.png",
+  "hud-en.png",
+  "hud-pt.png",
+  "signal-en-light.png",
+  "signal-en-dark.png",
+  "signal-pt-light.png",
+  "signal-pt-dark.png",
 ];
+
+// Every screenshot the READMEs point to must exist (scripts/capture-docs.mjs regenerates them).
+for (const readme of ["README.md", "README.pt-BR.md"]) {
+  const text = fs.readFileSync(path.join(ROOT, readme), "utf8");
+  for (const [, img] of text.matchAll(/docs\/images\/([\w.-]+)/g)) {
+    if (!fs.existsSync(path.join(ROOT, "docs", "images", img))) {
+      throw new Error(`${readme} references a missing image: docs/images/${img}`);
+    }
+  }
+}
 
 for (const img of expectedImages) {
   const full = path.join(OUT, "images", img);
