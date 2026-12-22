@@ -196,6 +196,10 @@ const I18N = {
     gearSourceDefault: "Padrão",
     eyebrowSettings: "Ajustes do Rolo & Ponte",
     titleSettings: "Configurações",
+    setTabTrainer: "Rolo",
+    setTabZones: "Zonas",
+    setTabShifting: "Marchas",
+    setTabConnection: "Conexão",
     btnCloseEsc: "Fechar (Esc)",
     secGradeLimits: "Limites de Inclinação do Rolo (FE-C)",
     badgeLive: "Tempo real",
@@ -413,6 +417,10 @@ const I18N = {
     gearSourceDefault: "Default",
     eyebrowSettings: "Trainer & Bridge Settings",
     titleSettings: "Settings",
+    setTabTrainer: "Trainer",
+    setTabZones: "Zones",
+    setTabShifting: "Shifting",
+    setTabConnection: "Connection",
     btnCloseEsc: "Close (Esc)",
     secGradeLimits: "Trainer Grade Limits (FE-C)",
     badgeLive: "Live",
@@ -1449,6 +1457,61 @@ function syncSettingsFormFromConfig(cfg) {
   updateGradePresetHighlight();
 }
 
+// Abas das configurações. O formulário é um só: trocar de aba não descarta edições.
+let settingsTab = "trainer";
+
+function setSettingsTab(name) {
+  settingsTab = name;
+  document.querySelectorAll("#settingsTabs [data-settings-tab]").forEach((tab) => {
+    const selected = tab.dataset.settingsTab === name;
+    tab.classList.toggle("active", selected);
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+  });
+  document.querySelectorAll("[data-settings-panel]").forEach((panel) => {
+    panel.classList.toggle("hidden", panel.dataset.settingsPanel !== name);
+  });
+  // "Restaurar padrões" age só na aba visível; as demais não têm padrões a restaurar.
+  el("btnSettingsReset").classList.toggle("hidden", name !== "trainer" && name !== "connection");
+  if (gsCapture) {
+    gsCapture = null;
+    syncGlobalShift();
+  }
+}
+
+function settingsTabForKey(names, current, key) {
+  const i = names.indexOf(current);
+  if (key === "ArrowRight") return names[(i + 1) % names.length];
+  if (key === "ArrowLeft") return names[(i - 1 + names.length) % names.length];
+  if (key === "Home") return names[0];
+  if (key === "End") return names.at(-1);
+  return null;
+}
+
+el("settingsTabs").addEventListener("click", (e) => {
+  const tab = e.target.closest("[data-settings-tab]");
+  if (tab) setSettingsTab(tab.dataset.settingsTab);
+});
+
+el("settingsTabs").addEventListener("keydown", (e) => {
+  const tabs = [...document.querySelectorAll("#settingsTabs [data-settings-tab]:not(.hidden)")];
+  const next = settingsTabForKey(tabs.map((tab) => tab.dataset.settingsTab), settingsTab, e.key);
+  if (!next) return;
+  e.preventDefault();
+  setSettingsTab(next);
+  tabs.find((tab) => tab.dataset.settingsTab === next).focus();
+});
+
+// Campo inválido numa aba oculta bloquearia o Salvar sem aviso: abre a aba do primeiro.
+el("settingsForm").addEventListener(
+  "invalid",
+  (e) => {
+    if (e.target !== el("settingsForm").querySelector("input:invalid")) return;
+    setSettingsTab(e.target.closest("[data-settings-panel]").dataset.settingsPanel);
+  },
+  true,
+);
+
 function openSettingsModal() {
   if (settingsSaveTimer) {
     clearTimeout(settingsSaveTimer);
@@ -1469,7 +1532,7 @@ function openSettingsModal() {
   gsStatusTimer = setInterval(refreshGlobalShiftStatus, 2000);
   settingsOpen = true;
   el("settingsModal").classList.remove("hidden");
-  el("setMaxGrade").focus();
+  document.querySelector("#settingsTabs .active").focus();
 }
 
 function closeSettingsModal(restoreFocus = false) {
@@ -1527,12 +1590,15 @@ el("btnUseCurrentHrmId").addEventListener("click", () => {
 });
 
 el("btnSettingsReset").addEventListener("click", () => {
-  el("setMinGrade").value = "-10.0";
-  el("setMaxGrade").value = "16.0";
-  el("setAdvertisedName").value = "KICKR CORE 0001";
-  el("setAntTrainerId").value = "0";
-  el("setAntHrmId").value = "0";
-  updateGradePresetHighlight();
+  if (settingsTab === "trainer") {
+    el("setMinGrade").value = "-10.0";
+    el("setMaxGrade").value = "16.0";
+    updateGradePresetHighlight();
+  } else if (settingsTab === "connection") {
+    el("setAdvertisedName").value = "KICKR CORE 0001";
+    el("setAntTrainerId").value = "0";
+    el("setAntHrmId").value = "0";
+  }
 });
 
 el("settingsForm").addEventListener("submit", async (e) => {
@@ -2085,7 +2151,7 @@ if (window.trainerShiftDesktop && window.ipc) {
     window.ipc.postMessage(button.dataset.i18n === "hudHide" ? "hud:hide" : "hud:show");
   };
   button.classList.remove("hidden");
-  settings.classList.remove("hidden");
+  el("setTabHud").classList.remove("hidden");
   const routes = document.createElement("script");
   routes.src = "/routes.js";
   document.head.append(routes);

@@ -48,7 +48,7 @@ Use as **24 marchas virtuais nativas do Zwift** em qualquer **smart trainer ANT+
 </p>
 
 - **Barra de métricas:** potência, cadência, frequência cardíaca, marcha, inclinação e W/kg. No cartão de telemetria, clique em **Mostrar HUD** e escolha o formato, as métricas e a opacidade em **Configurações → HUD**. Com as zonas de treino ligadas, potência, W/kg e FC ficam na cor da zona.
-- **Painéis de percurso:** ative **Mapa**, **Altimetria** e **Subida** separadamente em **Configurações → Percurso · HUD**. Expanda as opções de cada painel para escolher campos, tamanho, opacidade e zoom do mapa.
+- **Painéis de percurso:** ative **Mapa**, **Altimetria** e **Subida** separadamente em **Configurações → HUD**. Expanda as opções de cada painel para escolher campos, tamanho, opacidade e zoom do mapa.
 - **Posição:** arraste a barra ou qualquer painel. **Travar posição** passa os cliques ao jogo. O HUD continua visível ao minimizar o TrainerShift, **Ocultar HUD** o fecha e, ao mostrar de novo na mesma sessão, ele volta à última posição. As preferências são salvas automaticamente.
 - Se a tela cheia exclusiva cobrir o HUD, use o modo janela ou janela sem bordas. Métricas de sensores pareados diretamente com o MyWhoosh podem ficar indisponíveis no TrainerShift.
 
@@ -66,7 +66,7 @@ Use as **24 marchas virtuais nativas do Zwift** em qualquer **smart trainer ANT+
 
 ## Zonas de treino
 
-Em **Configurações → Zonas de treino**, informe o **FTP** e a **FC máxima** (0 desliga cada um). Se o log do Zwift tiver o seu FTP, as Configurações oferecem usá-lo.
+Em **Configurações → Zonas**, informe o **FTP** e a **FC máxima** (0 desliga cada um). Se o log do Zwift tiver o seu FTP, as Configurações oferecem usá-lo.
 
 | Zona | Potência (% do FTP) | Frequência cardíaca (% da FC máx.) |
 | :---: | :---: | :---: |

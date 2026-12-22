@@ -48,7 +48,7 @@ Use **Zwift's 24 native virtual gears** on any **ANT+ FE-C smart trainer** on Wi
 </p>
 
 - **Metrics bar:** power, cadence, heart rate, gear, grade and W/kg. Click **Show HUD** on the telemetry card, then pick the layout, metrics and opacity in **Settings → HUD**. With training zones on, power, W/kg and heart rate take the zone colour.
-- **Route panels:** turn on **Map**, **Elevation** and **Climb** separately in **Settings → Route · HUD**. Expand each panel's options for fields, size, opacity and map zoom.
+- **Route panels:** turn on **Map**, **Elevation** and **Climb** separately in **Settings → HUD**. Expand each panel's options for fields, size, opacity and map zoom.
 - **Placement:** drag the bar or any panel. **Lock position** passes clicks through to the game. The HUD stays up when TrainerShift is minimized, **Hide HUD** closes it, and showing it again in the same session restores its last position. Preferences are saved automatically.
 - If exclusive fullscreen covers the HUD, use windowed or borderless mode. Metrics from sensors paired directly with MyWhoosh may be unavailable to TrainerShift.
 
@@ -66,7 +66,7 @@ Use **Zwift's 24 native virtual gears** on any **ANT+ FE-C smart trainer** on Wi
 
 ## Training Zones
 
-In **Settings → Training zones**, enter your **FTP** and **max heart rate** (0 turns either off). If Zwift's log has your FTP, Settings offers to use it.
+In **Settings → Zones**, enter your **FTP** and **max heart rate** (0 turns either off). If Zwift's log has your FTP, Settings offers to use it.
 
 | Zone | Power (% of FTP) | Heart rate (% of max HR) |
 | :---: | :---: | :---: |

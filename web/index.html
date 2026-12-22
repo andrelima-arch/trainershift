@@ -584,167 +584,186 @@
           </button>
         </div>
 
+        <div id="settingsTabs" class="segmented-well settings-tabs neu-inset" role="tablist" aria-labelledby="settingsModalTitle">
+          <button type="button" id="setTabTrainer" class="seg-pill active" role="tab" data-settings-tab="trainer" aria-controls="setPanelTrainer" aria-selected="true" data-i18n="setTabTrainer">Trainer</button>
+          <button type="button" id="setTabZones" class="seg-pill" role="tab" data-settings-tab="zones" aria-controls="setPanelZones" aria-selected="false" tabindex="-1" data-i18n="setTabZones">Zones</button>
+          <button type="button" id="setTabShifting" class="seg-pill" role="tab" data-settings-tab="shifting" aria-controls="setPanelShifting" aria-selected="false" tabindex="-1" data-i18n="setTabShifting">Shifting</button>
+          <button type="button" id="setTabHud" class="seg-pill hidden" role="tab" data-settings-tab="hud" aria-controls="setPanelHud" aria-selected="false" tabindex="-1">HUD</button>
+          <button type="button" id="setTabConnection" class="seg-pill" role="tab" data-settings-tab="connection" aria-controls="setPanelConnection" aria-selected="false" tabindex="-1" data-i18n="setTabConnection">Connection</button>
+        </div>
+
         <form id="settingsForm" class="settings-form">
-          <div id="hudSettings" class="settings-section hidden">
-            <div class="settings-section-head">
-              <span class="micro-label">HUD</span>
-              <span class="soft-chip chip-live" data-i18n="badgeLive">Live</span>
-            </div>
-            <label class="hud-options">
-              <input type="checkbox" id="hudLocked">
-              <span data-i18n="hudLock">Lock position and pass clicks through to the game</span>
-            </label>
-            <div class="settings-grid-2 hud-display">
-              <label class="settings-field">
-                <span class="sf-lbl" data-i18n="hudLayoutLabel">Layout</span>
-                <select id="hudLayout">
-                  <option value="bar" data-i18n="hudBar">Discrete bar</option>
-                  <option value="compact" data-i18n="hudCompact">Compact</option>
-                </select>
-              </label>
-              <label class="settings-field"><span class="sf-lbl" data-i18n="hudAlpha">Opacity</span>
-                <input type="range" min="0" max="100" value="55" id="hudAlpha">
-              </label>
-            </div>
-            <div class="hud-options">
-              <label><input type="checkbox" checked><span data-i18n="metricPower">Power</span></label>
-              <label><input type="checkbox" checked><span data-i18n="metricCadence">Cadence</span></label>
-              <label><input type="checkbox" checked><span data-i18n="metricHr">Heart rate</span></label>
-              <label><input type="checkbox" checked><span data-i18n="hudGear">Gear</span></label>
-              <label><input type="checkbox" checked><span data-i18n="hudGrade">Grade</span></label>
-              <label><input type="checkbox">W/kg</label>
-            </div>
-          </div>
-          <div id="zoneSettings" class="settings-section">
-            <div class="settings-section-head">
-              <span class="micro-label" data-i18n="secZones">Training zones</span>
-              <span class="soft-chip chip-live" data-i18n="badgeLive">Live</span>
-            </div>
-            <p class="settings-hint" data-i18n="hintZones">
-              Colours power (Zwift's six zones, % of FTP) and heart rate (five zones, % of max HR) on the HUD and the cockpit. Leave 0 to turn them off.
-            </p>
-            <div class="settings-grid-2">
-              <label class="settings-field">
-                <div class="sf-lbl-row">
-                  <span class="sf-lbl" data-i18n="lblFtp">FTP (50 to 600)</span>
-                  <button type="button" id="btnUseZwiftFtp" class="sf-quick-link hidden"></button>
+          <div class="settings-panels">
+            <div id="setPanelTrainer" class="settings-panel" role="tabpanel" data-settings-panel="trainer" aria-labelledby="setTabTrainer">
+              <!-- Trainer Grade Limits (live) -->
+              <div class="settings-section">
+                <div class="settings-section-head">
+                  <span class="micro-label" data-i18n="secGradeLimits">Trainer Grade Limits (FE-C)</span>
+                  <span class="soft-chip chip-live" data-i18n="badgeLive">Live</span>
                 </div>
-                <div class="sf-input-wrap neu-inset">
-                  <input id="setFtp" type="number" min="0" max="600" step="1" value="0" />
-                  <span class="sf-unit">W</span>
-                </div>
-              </label>
-              <label class="settings-field">
-                <span class="sf-lbl" data-i18n="lblMaxHr">Max heart rate (100 to 230)</span>
-                <div class="sf-input-wrap neu-inset">
-                  <input id="setMaxHr" type="number" min="0" max="230" step="1" value="0" />
-                  <span class="sf-unit">bpm</span>
-                </div>
-              </label>
-            </div>
-          </div>
-          <div id="globalShift" class="settings-section">
-            <div class="settings-section-head">
-              <span class="micro-label" data-i18n="secGlobalShift">Shift with the game in front</span>
-              <span class="soft-chip chip-live" data-i18n="badgeLive">Live</span>
-            </div>
-            <p class="settings-hint" data-i18n="hintGlobalShift">
-              Shift gears from the keyboard, a remote or a gamepad while Zwift has the focus. The shift keys are kept from the game only when they change gear.
-            </p>
-            <div class="hud-options">
-              <label><input type="checkbox" id="gsKeyboard"><span data-i18n="gsKeyboard">Keyboard and remotes</span></label>
-              <label><input type="checkbox" id="gsGamepad"><span data-i18n="gsGamepad">Gamepad (Xbox / XInput)</span></label>
-              <label><input type="checkbox" id="gsGameOnly"><span data-i18n="gsGameOnly">Only with Zwift or MyWhoosh in front</span></label>
-            </div>
-            <div class="settings-grid-2">
-              <label class="settings-field">
-                <span class="sf-lbl" data-i18n="gsUpKey">Shift up key</span>
-                <button type="button" id="gsUpKey" class="soft-action-btn gs-key" data-slot="up_key"></button>
-              </label>
-              <label class="settings-field">
-                <span class="sf-lbl" data-i18n="gsDownKey">Shift down key</span>
-                <button type="button" id="gsDownKey" class="soft-action-btn gs-key" data-slot="down_key"></button>
-              </label>
-              <label class="settings-field">
-                <span class="sf-lbl" data-i18n="gsPadUp">Gamepad: shift up</span>
-                <select id="gsPadUp" class="gs-pad" data-slot="pad_up"><option value="lb">LB</option><option value="rb">RB</option><option value="lt">LT</option><option value="rt">RT</option><option value="dpad_up">D-pad ↑</option><option value="dpad_down">D-pad ↓</option><option value="dpad_left">D-pad ←</option><option value="dpad_right">D-pad →</option><option value="a">A</option><option value="b">B</option><option value="x">X</option><option value="y">Y</option></select>
-              </label>
-              <label class="settings-field">
-                <span class="sf-lbl" data-i18n="gsPadDown">Gamepad: shift down</span>
-                <select id="gsPadDown" class="gs-pad" data-slot="pad_down"><option value="lb">LB</option><option value="rb">RB</option><option value="lt">LT</option><option value="rt">RT</option><option value="dpad_up">D-pad ↑</option><option value="dpad_down">D-pad ↓</option><option value="dpad_left">D-pad ←</option><option value="dpad_right">D-pad →</option><option value="a">A</option><option value="b">B</option><option value="x">X</option><option value="y">Y</option></select>
-              </label>
-            </div>
-            <p id="gsStatus" class="settings-hint"></p>
-          </div>
-          <!-- Section 1: Trainer Grade Limits (live) -->
-          <div class="settings-section">
-            <div class="settings-section-head">
-              <span class="micro-label" data-i18n="secGradeLimits">Trainer Grade Limits (FE-C)</span>
-              <span class="soft-chip chip-live" data-i18n="badgeLive">Live</span>
-            </div>
-            <p class="settings-hint" data-i18n="hintGradeLimits">
-              Caps the grade sent to your trainer to match its maximum simulated incline (separate from Zwift Trainer Difficulty).
-            </p>
+                <p class="settings-hint" data-i18n="hintGradeLimits">
+                  Caps the grade sent to your trainer to match its maximum simulated incline (separate from Zwift Trainer Difficulty).
+                </p>
 
-            <div class="grade-presets" id="gradePresetRow">
-              <button type="button" class="grade-preset-btn" data-min="-5" data-max="7">7%</button>
-              <button type="button" class="grade-preset-btn" data-min="-10" data-max="12">12%</button>
-              <button type="button" class="grade-preset-btn" data-min="-10" data-max="16">16%</button>
-              <button type="button" class="grade-preset-btn" data-min="-10" data-max="20">20%</button>
-              <button type="button" class="grade-preset-btn" data-min="-15" data-max="25">25%</button>
-            </div>
-
-            <div class="settings-grid-2">
-              <label class="settings-field">
-                <span class="sf-lbl" data-i18n="lblMinGrade">Min grade (-25 to 0)</span>
-                <div class="sf-input-wrap neu-inset">
-                  <input id="setMinGrade" type="number" min="-25" max="0" step="0.1" value="-10.0" required />
-                  <span class="sf-unit">%</span>
+                <div class="grade-presets" id="gradePresetRow">
+                  <button type="button" class="grade-preset-btn" data-min="-5" data-max="7">7%</button>
+                  <button type="button" class="grade-preset-btn" data-min="-10" data-max="12">12%</button>
+                  <button type="button" class="grade-preset-btn" data-min="-10" data-max="16">16%</button>
+                  <button type="button" class="grade-preset-btn" data-min="-10" data-max="20">20%</button>
+                  <button type="button" class="grade-preset-btn" data-min="-15" data-max="25">25%</button>
                 </div>
-              </label>
-              <label class="settings-field">
-                <span class="sf-lbl" data-i18n="lblMaxGrade">Max grade (2 to 30)</span>
-                <div class="sf-input-wrap neu-inset">
-                  <input id="setMaxGrade" type="number" min="2" max="30" step="0.1" value="16.0" required />
-                  <span class="sf-unit">%</span>
+
+                <div class="settings-grid-2">
+                  <label class="settings-field">
+                    <span class="sf-lbl" data-i18n="lblMinGrade">Min grade (-25 to 0)</span>
+                    <div class="sf-input-wrap neu-inset">
+                      <input id="setMinGrade" type="number" min="-25" max="0" step="0.1" value="-10.0" required />
+                      <span class="sf-unit">%</span>
+                    </div>
+                  </label>
+                  <label class="settings-field">
+                    <span class="sf-lbl" data-i18n="lblMaxGrade">Max grade (2 to 30)</span>
+                    <div class="sf-input-wrap neu-inset">
+                      <input id="setMaxGrade" type="number" min="2" max="30" step="0.1" value="16.0" required />
+                      <span class="sf-unit">%</span>
+                    </div>
+                  </label>
                 </div>
-              </label>
-            </div>
-          </div>
-
-          <!-- Section 2: Direct Connect & ANT+ IDs (on restart) -->
-          <div class="settings-section">
-            <div class="settings-section-head">
-              <span class="micro-label" data-i18n="secNetworkAnt">Direct Connect &amp; ANT+ IDs</span>
-              <span class="soft-chip" data-i18n="badgeRestart">On restart</span>
-            </div>
-
-            <label class="settings-field">
-              <span class="sf-lbl" data-i18n="lblAdvertisedName">Direct Connect trainer name</span>
-              <div class="sf-input-wrap neu-inset">
-                <input id="setAdvertisedName" type="text" maxlength="48" placeholder="KICKR CORE 0001" />
               </div>
-            </label>
+            </div>
+            <div id="setPanelZones" class="settings-panel hidden" role="tabpanel" data-settings-panel="zones" aria-labelledby="setTabZones">
+              <div id="zoneSettings" class="settings-section">
+                <div class="settings-section-head">
+                  <span class="micro-label" data-i18n="secZones">Training zones</span>
+                  <span class="soft-chip chip-live" data-i18n="badgeLive">Live</span>
+                </div>
+                <p class="settings-hint" data-i18n="hintZones">
+                  Colours power (Zwift's six zones, % of FTP) and heart rate (five zones, % of max HR) on the HUD and the cockpit. Leave 0 to turn them off.
+                </p>
+                <div class="settings-grid-2">
+                  <label class="settings-field">
+                    <div class="sf-lbl-row">
+                      <span class="sf-lbl" data-i18n="lblFtp">FTP (50 to 600)</span>
+                      <button type="button" id="btnUseZwiftFtp" class="sf-quick-link hidden"></button>
+                    </div>
+                    <div class="sf-input-wrap neu-inset">
+                      <input id="setFtp" type="number" min="0" max="600" step="1" value="0" />
+                      <span class="sf-unit">W</span>
+                    </div>
+                  </label>
+                  <label class="settings-field">
+                    <span class="sf-lbl" data-i18n="lblMaxHr">Max heart rate (100 to 230)</span>
+                    <div class="sf-input-wrap neu-inset">
+                      <input id="setMaxHr" type="number" min="0" max="230" step="1" value="0" />
+                      <span class="sf-unit">bpm</span>
+                    </div>
+                  </label>
+                </div>
+              </div>
+            </div>
+            <div id="setPanelShifting" class="settings-panel hidden" role="tabpanel" data-settings-panel="shifting" aria-labelledby="setTabShifting">
+              <div id="globalShift" class="settings-section">
+                <div class="settings-section-head">
+                  <span class="micro-label" data-i18n="secGlobalShift">Shift with the game in front</span>
+                  <span class="soft-chip chip-live" data-i18n="badgeLive">Live</span>
+                </div>
+                <p class="settings-hint" data-i18n="hintGlobalShift">
+                  Shift gears from the keyboard, a remote or a gamepad while Zwift has the focus. The shift keys are kept from the game only when they change gear.
+                </p>
+                <div class="hud-options">
+                  <label><input type="checkbox" id="gsKeyboard"><span data-i18n="gsKeyboard">Keyboard and remotes</span></label>
+                  <label><input type="checkbox" id="gsGamepad"><span data-i18n="gsGamepad">Gamepad (Xbox / XInput)</span></label>
+                  <label><input type="checkbox" id="gsGameOnly"><span data-i18n="gsGameOnly">Only with Zwift or MyWhoosh in front</span></label>
+                </div>
+                <div class="settings-grid-2">
+                  <label class="settings-field">
+                    <span class="sf-lbl" data-i18n="gsUpKey">Shift up key</span>
+                    <button type="button" id="gsUpKey" class="soft-action-btn gs-key" data-slot="up_key"></button>
+                  </label>
+                  <label class="settings-field">
+                    <span class="sf-lbl" data-i18n="gsDownKey">Shift down key</span>
+                    <button type="button" id="gsDownKey" class="soft-action-btn gs-key" data-slot="down_key"></button>
+                  </label>
+                  <label class="settings-field">
+                    <span class="sf-lbl" data-i18n="gsPadUp">Gamepad: shift up</span>
+                    <select id="gsPadUp" class="gs-pad" data-slot="pad_up"><option value="lb">LB</option><option value="rb">RB</option><option value="lt">LT</option><option value="rt">RT</option><option value="dpad_up">D-pad ↑</option><option value="dpad_down">D-pad ↓</option><option value="dpad_left">D-pad ←</option><option value="dpad_right">D-pad →</option><option value="a">A</option><option value="b">B</option><option value="x">X</option><option value="y">Y</option></select>
+                  </label>
+                  <label class="settings-field">
+                    <span class="sf-lbl" data-i18n="gsPadDown">Gamepad: shift down</span>
+                    <select id="gsPadDown" class="gs-pad" data-slot="pad_down"><option value="lb">LB</option><option value="rb">RB</option><option value="lt">LT</option><option value="rt">RT</option><option value="dpad_up">D-pad ↑</option><option value="dpad_down">D-pad ↓</option><option value="dpad_left">D-pad ←</option><option value="dpad_right">D-pad →</option><option value="a">A</option><option value="b">B</option><option value="x">X</option><option value="y">Y</option></select>
+                  </label>
+                </div>
+                <p id="gsStatus" class="settings-hint"></p>
+              </div>
+            </div>
+            <div id="setPanelHud" class="settings-panel hidden" role="tabpanel" data-settings-panel="hud" aria-labelledby="setTabHud">
+              <div id="hudSettings" class="settings-section">
+                <div class="settings-section-head">
+                  <span class="micro-label">HUD</span>
+                  <span class="soft-chip chip-live" data-i18n="badgeLive">Live</span>
+                </div>
+                <label class="hud-options">
+                  <input type="checkbox" id="hudLocked">
+                  <span data-i18n="hudLock">Lock position and pass clicks through to the game</span>
+                </label>
+                <div class="settings-grid-2 hud-display">
+                  <label class="settings-field">
+                    <span class="sf-lbl" data-i18n="hudLayoutLabel">Layout</span>
+                    <select id="hudLayout">
+                      <option value="bar" data-i18n="hudBar">Discrete bar</option>
+                      <option value="compact" data-i18n="hudCompact">Compact</option>
+                    </select>
+                  </label>
+                  <label class="settings-field"><span class="sf-lbl" data-i18n="hudAlpha">Opacity</span>
+                    <input type="range" min="0" max="100" value="55" id="hudAlpha">
+                  </label>
+                </div>
+                <div class="hud-options">
+                  <label><input type="checkbox" checked><span data-i18n="metricPower">Power</span></label>
+                  <label><input type="checkbox" checked><span data-i18n="metricCadence">Cadence</span></label>
+                  <label><input type="checkbox" checked><span data-i18n="metricHr">Heart rate</span></label>
+                  <label><input type="checkbox" checked><span data-i18n="hudGear">Gear</span></label>
+                  <label><input type="checkbox" checked><span data-i18n="hudGrade">Grade</span></label>
+                  <label><input type="checkbox">W/kg</label>
+                </div>
+              </div>
+            </div>
+            <div id="setPanelConnection" class="settings-panel hidden" role="tabpanel" data-settings-panel="connection" aria-labelledby="setTabConnection">
+              <!-- Direct Connect & ANT+ IDs (on restart) -->
+              <div class="settings-section">
+                <div class="settings-section-head">
+                  <span class="micro-label" data-i18n="secNetworkAnt">Direct Connect &amp; ANT+ IDs</span>
+                  <span class="soft-chip" data-i18n="badgeRestart">On restart</span>
+                </div>
 
-            <div class="settings-grid-2">
-              <label class="settings-field">
-                <div class="sf-lbl-row">
-                  <span class="sf-lbl" data-i18n="lblAntTrainerId">ANT+ Trainer ID (0 = auto)</span>
-                  <button type="button" id="btnUseCurrentTrainerId" class="sf-quick-link hidden"></button>
+                <label class="settings-field">
+                  <span class="sf-lbl" data-i18n="lblAdvertisedName">Direct Connect trainer name</span>
+                  <div class="sf-input-wrap neu-inset">
+                    <input id="setAdvertisedName" type="text" maxlength="48" placeholder="KICKR CORE 0001" />
+                  </div>
+                </label>
+
+                <div class="settings-grid-2">
+                  <label class="settings-field">
+                    <div class="sf-lbl-row">
+                      <span class="sf-lbl" data-i18n="lblAntTrainerId">ANT+ Trainer ID (0 = auto)</span>
+                      <button type="button" id="btnUseCurrentTrainerId" class="sf-quick-link hidden"></button>
+                    </div>
+                    <div class="sf-input-wrap neu-inset">
+                      <input id="setAntTrainerId" type="number" min="0" max="65535" step="1" value="0" />
+                    </div>
+                  </label>
+                  <label class="settings-field">
+                    <div class="sf-lbl-row">
+                      <span class="sf-lbl" data-i18n="lblAntHrmId">ANT+ HRM ID (0 = auto)</span>
+                      <button type="button" id="btnUseCurrentHrmId" class="sf-quick-link hidden"></button>
+                    </div>
+                    <div class="sf-input-wrap neu-inset">
+                      <input id="setAntHrmId" type="number" min="0" max="65535" step="1" value="0" />
+                    </div>
+                  </label>
                 </div>
-                <div class="sf-input-wrap neu-inset">
-                  <input id="setAntTrainerId" type="number" min="0" max="65535" step="1" value="0" />
-                </div>
-              </label>
-              <label class="settings-field">
-                <div class="sf-lbl-row">
-                  <span class="sf-lbl" data-i18n="lblAntHrmId">ANT+ HRM ID (0 = auto)</span>
-                  <button type="button" id="btnUseCurrentHrmId" class="sf-quick-link hidden"></button>
-                </div>
-                <div class="sf-input-wrap neu-inset">
-                  <input id="setAntHrmId" type="number" min="0" max="65535" step="1" value="0" />
-                </div>
-              </label>
+              </div>
             </div>
           </div>
 
