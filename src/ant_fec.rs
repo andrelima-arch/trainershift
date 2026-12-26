@@ -66,6 +66,20 @@ const FEC_DEVICE_TYPE: u8 = 17; // 0x11 = Fitness Equipment
 const FEC_CHANNEL_PERIOD: u16 = 8192; // 4 Hz
 const FEC_RF_FREQ: u8 = 57; // 2457 MHz
 
+/// Busca em alta prioridade do rolo: 4 × 2,5 s = 10 s por ciclo.
+const FEC_HP_SEARCH: u8 = 4;
+
+/// Tempo de busca em baixa prioridade do canal do rolo (unidades de 2,5 s).
+///
+/// O dongle busca primeiro em baixa prioridade, que cede o rádio aos outros canais, e só
+/// passa para a alta quando esse tempo acaba. Com `0xFF` (infinito) a alta nunca começa e,
+/// com a cinta ativa, o rolo levava de 2 a 48 s para voltar depois de uma falha curta.
+/// `0` pula a baixa prioridade. Se um ciclo inteiro não achou o rolo (desligado ou
+/// dormindo), o próximo dá 5 s de folga para a cinta cardíaca não ficar sem rádio.
+fn fec_lp_search(previous_cycle_failed: bool) -> u8 {
+    if previous_cycle_failed { 2 } else { 0 }
+}
+
 const HRM_DEVICE_TYPE: u8 = 120; // 0x78 = Heart Rate Monitor (cintas e relógios ANT+)
 const HRM_CHANNEL_PERIOD: u16 = 8070; // ~4.06 Hz padrão ANT+ HRM
 const HRM_RF_FREQ: u8 = 57; // 2457 MHz
@@ -100,6 +114,10 @@ pub enum AntEvent {
     HrmDisconnected,
     HeartRate {
         bpm: u8,
+    },
+    /// O canal do rolo perdeu a sincronia e voltou depois de `gap` sem pacotes.
+    TrainerResynced {
+        gap: Duration,
     },
 }
 
@@ -1528,14 +1546,14 @@ fn run_ant_session(
 
     let rc_rf = require_ant_cmd(transport, &mut parser, "frequência FE-C", MSG_SET_RF_FREQ, &[0x00, FEC_RF_FREQ])?;
 
-    // High-priority e Low-priority search timeout infinitos (0xFF)
-    optional_ant_cmd(transport, &mut parser, "search timeout FE-C", MSG_SET_SEARCH_TIMEOUT, &[0x00, 0xFF])?;
+    // Busca direto em alta prioridade (ver `fec_lp_search`); ao fim do ciclo o canal fecha e é reaberto.
+    optional_ant_cmd(transport, &mut parser, "search timeout FE-C", MSG_SET_SEARCH_TIMEOUT, &[CH_FEC, FEC_HP_SEARCH])?;
     optional_ant_cmd(
         transport,
         &mut parser,
         "LP search timeout FE-C",
         MSG_SET_LP_SEARCH_TIMEOUT,
-        &[0x00, 0xFF],
+        &[CH_FEC, fec_lp_search(false)],
     )?;
 
     let rc_open = require_ant_cmd(transport, &mut parser, "abrir canal FE-C", MSG_OPEN_CHANNEL, &[CH_FEC])?;
@@ -1566,6 +1584,10 @@ fn run_ant_session(
     let mut trainer_connected = false;
     let mut trainer_device_id: u16 = preferred_device_id;
     let mut last_rx_time = Instant::now();
+    // O canal 0 voltou para busca depois de já ter recebido o rolo.
+    let mut fec_resyncing = false;
+    // O canal 0 está com a folga de baixa prioridade (ciclo de busca anterior falhou).
+    let mut fec_lp_relaxed = false;
 
     let mut hrm_connected = false;
     let mut hrm_device_id: u16 = preferred_hrm_device_id;
@@ -1649,9 +1671,16 @@ fn run_ant_session(
                                     }
                                     EVENT_CHANNEL_CLOSED => {
                                         info!("Canal 0 ANT+ FE-C fechou — reabrindo automaticamente...");
+                                        fec_lp_relaxed = true;
+                                        let _ = send_ant(
+                                            transport,
+                                            MSG_SET_LP_SEARCH_TIMEOUT,
+                                            &[CH_FEC, fec_lp_search(true)],
+                                        );
                                         let _ = send_ant(transport, MSG_OPEN_CHANNEL, &[CH_FEC]);
                                     }
                                     EVENT_RX_FAIL_GO_TO_SEARCH => {
+                                        fec_resyncing = true;
                                         crate::signal::record(|s| s.searches = s.searches.saturating_add(1));
                                         debug!("ANT+ FE-C perdeu sincronia com o rolo — voltando para busca...");
                                     }
@@ -1732,7 +1761,21 @@ fn run_ant_session(
                         let data = &payload[1..9];
 
                         if ch == CH_FEC {
+                            let gap = last_rx_time.elapsed();
                             last_rx_time = Instant::now();
+                            if fec_resyncing {
+                                fec_resyncing = false;
+                                let _ = event_tx.send(AntEvent::TrainerResynced { gap });
+                            }
+                            if fec_lp_relaxed {
+                                // Rolo de volta: a próxima falha busca direto em alta prioridade.
+                                fec_lp_relaxed = false;
+                                let _ = send_ant(
+                                    transport,
+                                    MSG_SET_LP_SEARCH_TIMEOUT,
+                                    &[CH_FEC, fec_lp_search(false)],
+                                );
+                            }
                             tx_slot = FecTxSlot(Some(last_rx_time));
                             crate::signal::record(|s| {
                                 s.fec.add(last_rx_time, 1, 0);
@@ -1919,6 +1962,15 @@ mod tests {
         assert!(!slot.available(now + Duration::from_secs(5)));
         let recovered = now + Duration::from_secs(5);
         assert!(FecTxSlot(Some(recovered)).available(recovered));
+    }
+
+    #[test]
+    fn trainer_search_always_reaches_high_priority() {
+        // 0xFF em baixa prioridade impede a busca em alta e prende o rolo atrás da cinta.
+        assert_eq!(fec_lp_search(false), 0);
+        assert!((1..=4).contains(&fec_lp_search(true)));
+        // Alta prioridade finita: com o rolo desligado, a cinta volta a ter vez.
+        assert!((1..0xFF).contains(&FEC_HP_SEARCH));
     }
 
     #[test]

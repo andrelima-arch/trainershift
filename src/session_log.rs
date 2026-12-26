@@ -63,6 +63,8 @@ pub struct SampleRecord {
     pub trainer_basic_pct: f64,
     pub control_mode: ControlMode,
     pub trainer_connected: bool,
+    /// Perda de pacotes do rolo nos últimos 30 s (%).
+    pub fec_loss_pct: Option<f64>,
     pub zwift_connected: bool,
     pub zwift_vs_active: bool,
 }
@@ -443,6 +445,7 @@ mod tests {
             trainer_basic_pct: 48.0,
             control_mode: ControlMode::SimulationGrade,
             trainer_connected: true,
+            fec_loss_pct: Some(3.2),
             zwift_connected: true,
             zwift_vs_active: true,
         });
