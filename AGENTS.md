@@ -90,6 +90,7 @@ Sempre incluir testes automatizados cobrindo edge cases para qualquer bug corrig
   - Usar `Accumulated Power` (`Δaccum / Δevents`) quando válido em perda de pacotes ou zero instantâneo com energia acumulada (com proteção de wraparound `u16`/`u8` e teto plausível).
   - Nunca introduzir *sticky watts*: se `cadence_rpm == 0`, zerar potência imediatamente; filtro de glitch isolado de `0 W` só pode atuar com `cadence_rpm > 0`, por no máximo 1 pacote / `600 ms`, com cooldown de `3 s` para não inflar oscilações reais.
   - Diferenciar comandos urgentes (`urgent_rev` em `FecTxScheduler`: troca de marcha, inclinação Zwift, fator, peso, limites) de micro-oscilações puras de cadência para evitar flood de `Page 0x33` em 4 Hz.
+- **Busca do canal do rolo (`fec_lp_search`):** nunca usar `0xFF` (infinito) na busca em baixa prioridade (`0x63`) do canal FE-C. Isso impede a busca em alta prioridade e, com a cinta ativa, o rolo demora a voltar depois de uma falha curta de sinal.
 - **Monitor Cardíaco ANT+ HRM → DirCon BLE (`0x2A37`):**
   - `encode_heart_rate_measurement` deve sinalizar *Sensor Contact Status*: `[0x06, bpm]` para `bpm > 0` e `[0x04, 0x00]` para `bpm == 0`.
   - `dircon.rs` deve notificar imediatamente `[0x04, 0x00]` ao desconectar/zerar o HRM (e manter 1 Hz enquanto inscrito), pois o socket TCP DirCon permanece aberto pelo rolo.

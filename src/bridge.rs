@@ -303,6 +303,10 @@ impl InternalState {
                 trainer_basic_pct: (self.trainer_basic_resistance_pct * 10.0).round() / 10.0,
                 control_mode: self.config.control_mode,
                 trainer_connected: self.trainer_connected,
+                fec_loss_pct: crate::signal::snapshot()
+                    .fec
+                    .loss_pct
+                    .map(|p| (p * 10.0).round() / 10.0),
                 zwift_connected: !self.connected_dircon_clients.is_empty(),
                 zwift_vs_active: self.zwift_virtual_shifting_active,
             });
@@ -992,6 +996,12 @@ impl Bridge {
                                 // Telemetria periódica já é enviada à UI pelo ui_tick (250ms),
                                 // evitando flood de serialização JSON no WebSocket.
                                 continue;
+                            }
+                            AntEvent::TrainerResynced { gap } => {
+                                s.push_log(format!(
+                                    "diag: sinal do rolo falhou e voltou após {:.1} s",
+                                    gap.as_secs_f64()
+                                ));
                             }
                             AntEvent::HrmConnected { device_id } => {
                                 let was_connected = s.hrm_connected;
